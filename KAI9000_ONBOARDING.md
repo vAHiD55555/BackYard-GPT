@@ -31,6 +31,6 @@ Example:
 Allowed symbols: BTCUSDT, ETHUSDT, SOLUSDT, XAUUSD. Allowed sides: LONG, SHORT. A fresh quote, valid stop, size, leverage, aggregate risk and fresh Gemini review are mandatory.
 
 ## Important integration boundary
-The application now exposes an authenticated MCP Streamable HTTP endpoint at `/mcp`. Kai's MCP client sends initialize, notifications/initialized, tools/list and tools/call. Only the six whitelisted tools are exposed. Do not give Kai the admin token, market-data token, Gemini key or Cloudflare token.
+The application now exposes an authenticated MCP Streamable HTTP endpoint at `/mcp`. Kai's MCP client sends initialize, notifications/initialized, tools/list and tools/call. Only the seven whitelisted tools are exposed. Do not give Kai the admin token, market-data token, Gemini key or Cloudflare token.
 
 Kai cannot publish prices. A separate trusted market-data adapter uses `POST /api/market/quotes` with `MARKET_DATA_TOKEN`; never give this token to Kai.
