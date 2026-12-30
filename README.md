@@ -42,10 +42,10 @@ This repository's initial gateway is HTTP, not yet a complete MCP Streamable HTT
 
 Admin: `GET /api/status`, `/api/logs`, `/api/ledger`; `POST /api/quotes`, `/api/supervisor/check`, `/api/advisor/consult`, `/api/positions/close`, `/api/system/unlock`.
 
-Kai: `GET /api/kai/status`, `POST /api/kai/orders`, `POST /api/kai/quotes`.
+Kai: `GET /api/kai/status`, `POST /api/kai/orders`. Market adapter: `POST /api/market/quotes`.
 
 `/healthz` is public. All other API routes require Bearer auth.
 
 ## Current limitations
 
-Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. Validate all safety and accounting behavior before unattended tests. No live trading.
+Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. The current simulator does not yet model funding, partial fills, realistic slippage, liquidation, or venue-specific XAUUSD sessions. The HTTP gateway is not yet a full MCP Streamable HTTP server. This is an early paper-trading prototype, not a production-certified system; validate it before unattended tests. No live trading.
