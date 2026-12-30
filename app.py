@@ -380,13 +380,15 @@ class H(BaseHTTPRequestHandler):
   if path=="/api/reports/daily":
    from urllib.parse import parse_qs
    day=parse_qs(urlparse(self.path).query).get("date",[None])[0]
+   day=datetime.fromisoformat(day).date().isoformat() if day else datetime.now(timezone.utc).date().isoformat()
    report=daily_report(day); report_dir=DATA/"reports"; report_dir.mkdir(parents=True,exist_ok=True)
-   report_path=report_dir/f"{day or datetime.now(timezone.utc).date().isoformat()}.md"
+   report_path=report_dir/f"{day}.md"
    report_path.write_text(report,encoding="utf-8")
    return self.send(200,{"date":day or datetime.now(timezone.utc).date().isoformat(),"markdown":report,"archive":str(report_path)})
   if path=="/api/reports/daily/export":
    from urllib.parse import parse_qs
    day=parse_qs(urlparse(self.path).query).get("date",[datetime.now(timezone.utc).date().isoformat()])[0]
+   day=datetime.fromisoformat(day).date().isoformat()
    report=daily_report(day); report_dir=DATA/"reports"; report_dir.mkdir(parents=True,exist_ok=True); (report_dir/f"{day}.md").write_text(report,encoding="utf-8")
    return self.send(200,report,"text/markdown")
   if path=="/api/training/dataset": return self.send(200,{"examples":training_dataset(),"policy":"offline_review_only"})
