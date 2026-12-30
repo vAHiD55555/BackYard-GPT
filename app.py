@@ -283,7 +283,8 @@ class H(BaseHTTPRequestHandler):
   try:
    path=urlparse(self.path).path
    status=int(args[1]) if len(args)>1 and str(args[1]).isdigit() else 0
-   log("HTTP_ACCESS","http",{"method":self.command,"path":path,"status":status})
+   if self.command!="GET" or status>=400:
+    log("HTTP_ACCESS","http",{"method":self.command,"path":path,"status":status})
   except Exception: pass
  def send(self,status,obj,ctype="application/json"):
   b=(json.dumps(obj,ensure_ascii=False,default=str) if ctype.startswith("application/json") else obj).encode() if isinstance(obj,str) else json.dumps(obj,ensure_ascii=False,default=str).encode()
