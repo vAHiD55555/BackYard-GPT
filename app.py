@@ -63,6 +63,7 @@ def init():
   CREATE TABLE IF NOT EXISTS trust(source TEXT PRIMARY KEY,submitted INTEGER DEFAULT 0,accepted INTEGER DEFAULT 0,rejected INTEGER DEFAULT 0,wins INTEGER DEFAULT 0,losses INTEGER DEFAULT 0);
   """)
   if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}: c.execute("ALTER TABLE positions ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
+  if "closed_at" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}: c.execute("ALTER TABLE positions ADD COLUMN closed_at TEXT NOT NULL DEFAULT ''")
   if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(orders)")}: c.execute("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
   defaults={"balance":"100.00","system_balance":"100.00","initial":"100.00","day_start":"100.00","day_key":datetime.now(timezone.utc).date().isoformat(),"locked":"0","lock_reason":"","gemini_status":"not_configured","gemini_last":"","advisor_status":"idle"}
   for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
@@ -213,7 +214,7 @@ def close_position(pid):
   if not q: raise ValueError("fresh_market_quote_required")
   ex=D(q["bid"] if p["side"]=="LONG" else q["ask"]); qty=D(p["qty"]); en=D(p["entry"])
   gross=(ex-en)*qty*(1 if p["side"]=="LONG" else -1); fee=ex*qty*D("0.0006"); net=gross-fee
-  with db() as c: c.execute("UPDATE positions SET status='CLOSED',exit=?,pnl=? WHERE id=?",(str(ex),str(net),pid))
+  with db() as c: c.execute("UPDATE positions SET status='CLOSED',exit=?,pnl=?,closed_at=? WHERE id=?",(str(ex),str(net),utc(),pid))
   post("close_net:"+pid,net); log("PAPER_CLOSE","admin",{"id":pid,"gross":str(gross),"fee":str(fee),"net":str(net)})
   return {"position_id":pid,"net_pnl":str(net)}
 def request(url,payload,headers=None):
@@ -287,7 +288,7 @@ def daily_report(day=None):
  with db() as c:
   events=[dict(x) for x in c.execute("SELECT ts,level,kind,actor,payload FROM events WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
   ticks=[dict(x) for x in c.execute("SELECT ts,symbol,bid,ask,source FROM quote_ticks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
-  closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' AND opened>=? AND opened<?",(lo,hi))]
+  closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened,source,closed_at FROM positions WHERE status='CLOSED' AND closed_at>=? AND closed_at<?",(lo,hi))]
   marks=[dict(x) for x in c.execute("SELECT ts,balance,equity,unrealized FROM equity_marks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
   ledger=[dict(x) for x in c.execute("SELECT ts,event,amount,balance FROM trader_ledger WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
   prior=c.execute("SELECT balance FROM trader_ledger WHERE ts<? ORDER BY id DESC LIMIT 1",(lo,)).fetchone()
@@ -323,7 +324,7 @@ def daily_report(day=None):
  lines += ["","## ۵. داده آموزشی و بازبینی","",f"- رویدادهای بازه: {len(events)}؛ معاملات بسته دارای نتیجه: {len(closed)}.","- نمونه‌های آموزشی از معاملات بسته و نتیجه واقعی استخراج می‌شوند؛ استدلال یا داده ثبت‌نشده جعل نمی‌شود.","- نمونه‌ها ابتدا نیازمند بازبینی‌اند؛ فقط پس از تأیید وارد مجموعه معتبر می‌شوند.","- فعلاً مجموعه ارزیابی/آموزش آفلاین تولید می‌شود؛ هیچ مدل خودکار تغییر نمی‌کند.","","## ۶. کیفیت داده و محدودیت‌ها","",f"- تیک‌های قیمت: {len(ticks)}؛ نقاط ارزش حساب: {len(marks)}.","- نبود داده به‌معنای صفر یا موفقیت نیست. زمان‌ها UTC هستند.",""]
  return "\n".join(lines)
 def training_dataset():
- with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' ORDER BY opened")]
+ with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened,source,closed_at FROM positions WHERE status='CLOSED' ORDER BY closed_at")]
  for row in rows:
   row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["training_source"]="paper_trade_outcome"
  return rows
