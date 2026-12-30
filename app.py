@@ -315,6 +315,18 @@ def training_dataset():
  for row in rows:
   row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["source"]="paper_trade_outcome"
  return rows
+def daily_archive_loop():
+ last=""
+ while True:
+  now=datetime.now(timezone.utc); today=now.date().isoformat()
+  if now.hour==0 and now.minute<2 and last!=today:
+   day=(now.date()-__import__("datetime").timedelta(days=1)).isoformat()
+   try:
+    report=daily_report(day); folder=DATA/"reports"; folder.mkdir(parents=True,exist_ok=True); (folder/f"{day}.md").write_text(report,encoding="utf-8")
+    log("DAILY_REPORT_ARCHIVED","reporting",{"date":day,"path":str(folder/f"{day}.md")})
+   except Exception as e: log("DAILY_REPORT_ERROR","reporting",{"error":str(e)[:300]},"ERROR")
+   last=today
+  time.sleep(30)
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
@@ -373,6 +385,9 @@ class H(BaseHTTPRequestHandler):
    report=daily_report(day); report_dir=DATA/"reports"; report_dir.mkdir(parents=True,exist_ok=True); (report_dir/f"{day}.md").write_text(report,encoding="utf-8")
    return self.send(200,report,"text/markdown")
   if path=="/api/training/dataset": return self.send(200,{"examples":training_dataset(),"policy":"offline_review_only"})
+  if path=="/api/training/dataset/export":
+   rows=training_dataset(); body="".join(json.dumps(x,ensure_ascii=False)+"\\n" for x in rows)
+   return self.send(200,body,"application/x-ndjson")
   if path=="/api/logs":
    with db() as c: return self.send(200,{"events":[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100")]})
   if path=="/api/ledger":
@@ -436,6 +451,7 @@ def main():
  init()
  if not reconcile(): lock("startup_ledger_reconciliation_failed")
  threading.Thread(target=supervisor,daemon=True,name="gemini-supervisor").start()
+ threading.Thread(target=daily_archive_loop,daemon=True,name="daily-report-archiver").start()
  missing=[name for name,value in (("BACKYARD_ADMIN_TOKEN",ADMIN),("KAI_API_TOKEN",KAI),("GEMINI_API_KEY",GEMINI),("MARKET_DATA_TOKEN",MARKET)) if not value]
  optional_missing=[name for name,value in (("CLOUDFLARE_ACCOUNT_ID",CF_ACCOUNT),("CLOUDFLARE_API_TOKEN",CF_TOKEN)) if not value]
  if missing: print("WARNING: missing settings (server will still start): "+", ".join(missing))
