@@ -10,7 +10,7 @@ In Kai Android/Web app, open **Settings → Tools → MCP Servers → Add MCP Se
 - Custom header: `Authorization` = `Bearer <KAI_API_TOKEN>`
 - Enable the server and refresh its tool list.
 
-Kai should discover: `get_account_status`, `get_risk_status`, `get_open_positions`, `get_recent_trades`, `submit_paper_order`, and `close_paper_position`.
+Kai should discover: `get_account_status`, `get_risk_status`, `get_open_positions`, `get_recent_trades`, `get_signal_trust`, `submit_paper_order`, and `close_paper_position`.
 
 The restricted REST endpoints remain available for diagnostics:
 - Status: `GET /api/kai/status`
