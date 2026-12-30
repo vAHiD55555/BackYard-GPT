@@ -18,6 +18,7 @@ Python 3.10+; standard library only.
 ```sh
 export BACKYARD_ADMIN_TOKEN='use-a-long-random-secret'
 export KAI_API_TOKEN='use-a-different-long-random-secret'
+export MARKET_DATA_TOKEN='a-third-independent-secret'
 export GEMINI_API_KEY='your-gemini-key'
 python app.py
 ```
@@ -42,7 +43,7 @@ Kai connects directly through the Streamable HTTP MCP endpoint at `https://YOUR-
 
 Admin: `GET /api/status`, `/api/logs`, `/api/ledger`; `POST /api/quotes`, `/api/supervisor/check`, `/api/advisor/consult`, `/api/positions/close`, `/api/system/unlock`.
 
-Kai MCP: `POST /mcp` (six restricted tools); REST fallback: `GET /api/kai/status`, `POST /api/kai/orders`. Market adapter: `POST /api/market/quotes`.
+Kai MCP: `POST /mcp` (seven restricted tools); REST fallback: `GET /api/kai/status`, `POST /api/kai/orders`. Market adapter: `POST /api/market/quotes`.
 
 `/healthz` is public. All other API routes require Bearer auth.
 
