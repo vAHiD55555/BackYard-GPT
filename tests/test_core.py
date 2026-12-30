@@ -8,7 +8,9 @@ import app
 
 class HarnessTests(unittest.TestCase):
  @classmethod
- def setUpClass(cls): app.init()
+ def setUpClass(cls):
+  app.init()
+  app.GEMINI="test-gemini-key"
  def test_dual_ledgers_reconcile(self): self.assertTrue(app.reconcile())
  def test_bad_symbol_rejected(self):
   with self.assertRaises(ValueError): app.put_quote({"symbol":"UNKNOWN","bid":"10","ask":"11"})
