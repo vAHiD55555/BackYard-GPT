@@ -36,16 +36,16 @@ A separate trusted market-data adapter publishes quotes to `POST /api/market/quo
 
 Order JSON: `symbol`, `side` (`LONG`/`SHORT`), `qty`, `stop_loss`, optional `source`, optional `client_order_id`.
 
-This repository's initial gateway is HTTP, not yet a complete MCP Streamable HTTP server. If Kai requires MCP-only integration, add a thin MCP adapter that exposes only the Kai endpoints.
+Kai connects directly through the Streamable HTTP MCP endpoint at `https://YOUR-KATABUMP-DOMAIN/mcp` with `Authorization: Bearer <KAI_API_TOKEN>`. In Kai, open Settings → Tools → MCP Servers → Add MCP Server, add that URL and header, enable it, then refresh tools.
 
 ## API
 
 Admin: `GET /api/status`, `/api/logs`, `/api/ledger`; `POST /api/quotes`, `/api/supervisor/check`, `/api/advisor/consult`, `/api/positions/close`, `/api/system/unlock`.
 
-Kai: `GET /api/kai/status`, `POST /api/kai/orders`. Market adapter: `POST /api/market/quotes`.
+Kai MCP: `POST /mcp` (six restricted tools); REST fallback: `GET /api/kai/status`, `POST /api/kai/orders`. Market adapter: `POST /api/market/quotes`.
 
 `/healthz` is public. All other API routes require Bearer auth.
 
 ## Current limitations
 
-Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. The current simulator does not yet model funding, partial fills, realistic slippage, liquidation, or venue-specific XAUUSD sessions. The HTTP gateway is not yet a full MCP Streamable HTTP server. This is an early paper-trading prototype, not a production-certified system; validate it before unattended tests. No live trading.
+Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. The current simulator does not yet model funding, partial fills, realistic slippage, liquidation, or venue-specific XAUUSD sessions. This is an early paper-trading prototype, not a production-certified system; validate it before unattended tests. No live trading.
