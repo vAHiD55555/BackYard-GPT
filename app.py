@@ -75,12 +75,12 @@ def log(kind,actor,payload,level="INFO"):
   try:
    LOG_DIR.mkdir(parents=True,exist_ok=True)
    with open(EVENT_LOG,"a",encoding="utf-8") as f:
-    f.write(json.dumps({"ts":utc(),"level":"ERROR","kind":"SQLITE_EVENT_WRITE_FAILED","actor":"logger","payload":{"error":str(e)[:300]}},ensure_ascii=False)+"\\n"); f.flush(); os.fsync(f.fileno())
+    f.write(json.dumps({"ts":utc(),"level":"ERROR","kind":"SQLITE_EVENT_WRITE_FAILED","actor":"logger","payload":{"error":str(e)[:300]}},ensure_ascii=False)+"\n"); f.flush(); os.fsync(f.fileno())
   except Exception: pass
  try:
   LOG_DIR.mkdir(parents=True,exist_ok=True)
   with open(EVENT_LOG,"a",encoding="utf-8") as f:
-   f.write(line+"\\n"); f.flush(); os.fsync(f.fileno())
+   f.write(line+"\n"); f.flush(); os.fsync(f.fileno())
  except Exception:
   try:
    with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),"ERROR","FILE_LOG_WRITE_FAILED","logger",json.dumps({"path":str(EVENT_LOG)})))
