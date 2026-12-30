@@ -18,8 +18,12 @@ def load_env_file():
   k,v=line.split("=",1); k=k.strip(); v=v.strip().strip('"').strip("'")
   if k and k not in os.environ: os.environ[k]=v
 load_env_file()
-DATA=Path(os.getenv("BACKYARD_DATA_DIR",str(ROOT/"data")))
+DATA=Path(os.getenv("BACKYARD_DATA_DIR",str(ROOT/"var")))
+if not DATA.is_absolute(): DATA=(ROOT/DATA).resolve()
+LOG_DIR=DATA/"logs"
+EVENT_LOG=LOG_DIR/"events.jsonl"
 DB=DATA/"backyard.sqlite3"
+STARTED_AT=time.time()
 ADMIN=os.getenv("BACKYARD_ADMIN_TOKEN","")
 KAI=os.getenv("KAI_API_TOKEN","")
 MARKET=os.getenv("MARKET_DATA_TOKEN","")
@@ -42,6 +46,7 @@ def db():
  DATA.mkdir(parents=True,exist_ok=True); c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row
  c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA foreign_keys=ON"); return c
 def init():
+ DATA.mkdir(parents=True,exist_ok=True); LOG_DIR.mkdir(parents=True,exist_ok=True)
  with db() as c:
   c.executescript("""
   CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
@@ -62,7 +67,24 @@ def get(k,default=""):
 def put(k,v):
  with db() as c: c.execute("INSERT INTO meta VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",(k,str(v)))
 def log(kind,actor,payload,level="INFO"):
- with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),level,kind,actor,json.dumps(payload,default=str)[:4000]))
+ event={"ts":utc(),"level":str(level)[:16],"kind":str(kind)[:80],"actor":str(actor)[:80],"payload":payload}
+ line=json.dumps(event,ensure_ascii=False,default=str)[:8000]
+ try:
+  with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(event["ts"],event["level"],event["kind"],event["actor"],json.dumps(payload,ensure_ascii=False,default=str)[:4000]))
+ except Exception as e:
+  try:
+   LOG_DIR.mkdir(parents=True,exist_ok=True)
+   with open(EVENT_LOG,"a",encoding="utf-8") as f:
+    f.write(json.dumps({"ts":utc(),"level":"ERROR","kind":"SQLITE_EVENT_WRITE_FAILED","actor":"logger","payload":{"error":str(e)[:300]}},ensure_ascii=False)+"\\n"); f.flush(); os.fsync(f.fileno())
+  except Exception: pass
+ try:
+  LOG_DIR.mkdir(parents=True,exist_ok=True)
+  with open(EVENT_LOG,"a",encoding="utf-8") as f:
+   f.write(line+"\\n"); f.flush(); os.fsync(f.fileno())
+ except Exception:
+  try:
+   with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),"ERROR","FILE_LOG_WRITE_FAILED","logger",json.dumps({"path":str(EVENT_LOG)})))
+  except Exception: pass
 def record_signal(source,accepted):
  source=str(source or "unknown")[:80]
  with db() as c:
@@ -206,8 +228,19 @@ def review_gemini():
  except Exception as e:
   put("gemini_status","error"); log("GEMINI_ERROR","gemini",{"error":str(e)[:250]},"ERROR")
 def supervisor():
+ log("SUPERVISOR_STARTED","system",{"interval_seconds":60,"gemini_configured":bool(GEMINI)})
  while True:
-  review_gemini(); time.sleep(60)
+  started=time.monotonic()
+  try:
+   review_gemini()
+   put("supervisor_last_cycle",utc())
+   put("supervisor_last_duration_ms",str(round((time.monotonic()-started)*1000,2)))
+   put("supervisor_cycles",str(int(get("supervisor_cycles","0"))+1))
+   log("SUPERVISOR_HEARTBEAT","system",{"cycle":int(get("supervisor_cycles","0")),"duration_ms":get("supervisor_last_duration_ms"),"gemini_status":get("gemini_status")})
+  except Exception as e:
+   put("supervisor_last_error",str(e)[:300])
+   log("SUPERVISOR_CYCLE_ERROR","system",{"error":str(e)[:500]},"ERROR")
+  time.sleep(60)
 def consult_cf(question):
  if not CF_ACCOUNT or not CF_TOKEN:
   put("advisor_status","not_configured")
@@ -223,7 +256,7 @@ def snapshot():
   ev=[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 60")]
   votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
   trust=[dict(x) for x in c.execute("SELECT * FROM trust ORDER BY submitted DESC LIMIT 50")]
- return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status")}
+ return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status"),"runtime":{"uptime_seconds":round(time.time()-STARTED_AT,1),"pid":os.getpid(),"storage_path":str(DATA),"database_bytes":DB.stat().st_size if DB.exists() else 0,"event_log_bytes":EVENT_LOG.stat().st_size if EVENT_LOG.exists() else 0,"supervisor_cycles":int(get("supervisor_cycles","0")),"supervisor_last_cycle":get("supervisor_last_cycle"),"supervisor_last_duration_ms":get("supervisor_last_duration_ms"),"supervisor_last_error":get("supervisor_last_error")}}
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
@@ -246,7 +279,12 @@ def mcp_call(name,args):
  if name=="close_paper_position": return close_position(str(args.get("position_id","")))
  raise ValueError("unknown_tool")
 class H(BaseHTTPRequestHandler):
- def log_message(self,*a): pass
+ def log_message(self,fmt,*args):
+  try:
+   path=urlparse(self.path).path
+   status=int(args[1]) if len(args)>1 and str(args[1]).isdigit() else 0
+   log("HTTP_ACCESS","http",{"method":self.command,"path":path,"status":status})
+  except Exception: pass
  def send(self,status,obj,ctype="application/json"):
   b=(json.dumps(obj,ensure_ascii=False,default=str) if ctype.startswith("application/json") else obj).encode() if isinstance(obj,str) else json.dumps(obj,ensure_ascii=False,default=str).encode()
   self.send_response(status); self.send_header("Content-Type",ctype+"; charset=utf-8"); self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(b)
@@ -327,6 +365,8 @@ def main():
  if missing: print("WARNING: missing settings (server will still start): "+", ".join(missing))
  if optional_missing: print("INFO: optional Cloudflare advisor disabled; missing: "+", ".join(optional_missing))
  if not GEMINI: print("WARNING: Gemini is required for new paper orders; order submission will remain fail-closed")
+ log("SYSTEM_START","system",{"mode":"PAPER_ONLY","port":PORT,"storage_path":str(DATA),"database":str(DB),"event_log":str(EVENT_LOG),"missing_settings":missing,"optional_missing":optional_missing})
  print(f"BackYard-GPT PAPER_ONLY on 0.0.0.0:{PORT}")
+ print(f"Persistent data: {DATA} | Event journal: {EVENT_LOG}")
  ThreadingHTTPServer(("0.0.0.0",PORT),H).serve_forever()
 if __name__=="__main__": main()
