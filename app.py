@@ -382,6 +382,8 @@ class H(BaseHTTPRequestHandler):
   if path=="/healthz": return self.send(200,{"ok":True,"mode":"PAPER_ONLY"})
   kai=path.startswith("/api/kai/")
   if not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
+  if path=="/api/kai/welcome" or path=="/api/agents/welcome":
+   return self.send(200,{"welcome":(ROOT/"MODEL_WELCOME.md").read_text(encoding="utf-8"),"status":snapshot()})
   if path in {"/api/status","/api/kai/status"}: return self.send(200,snapshot())
   if path=="/api/logs/export":
    return self.send(200,EVENT_LOG.read_text(encoding="utf-8") if EVENT_LOG.exists() else "","text/plain")
