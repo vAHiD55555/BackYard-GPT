@@ -400,7 +400,7 @@ class H(BaseHTTPRequestHandler):
    return self.send(200,report,"text/markdown")
   if path=="/api/training/dataset": return self.send(200,{"examples":training_dataset(),"policy":"offline_review_only"})
   if path=="/api/training/dataset/export":
-   rows=training_dataset(); body="".join(json.dumps(x,ensure_ascii=False)+"\\n" for x in rows)
+   rows=training_dataset(); body="".join(json.dumps(x,ensure_ascii=False)+"\n" for x in rows)
    return self.send(200,body,"application/x-ndjson")
   if path=="/api/logs":
    with db() as c: return self.send(200,{"events":[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100")]})
