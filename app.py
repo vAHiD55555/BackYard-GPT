@@ -273,6 +273,7 @@ def mark_equity():
  except Exception as e: log("EQUITY_MARK_ERROR","reporting",{"error":str(e)[:200]},"ERROR")
 def daily_report(day=None):
  day=day or datetime.now(timezone.utc).date().isoformat()
+ day=datetime.fromisoformat(day).date().isoformat()
  start=datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp(); end=start+86400
  lo=datetime.fromtimestamp(start,timezone.utc).isoformat(); hi=datetime.fromtimestamp(end,timezone.utc).isoformat()
  with db() as c:
