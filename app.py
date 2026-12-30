@@ -43,6 +43,7 @@ def init():
   CREATE TABLE IF NOT EXISTS trader_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS system_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS votes(id INTEGER PRIMARY KEY,ts TEXT,agent TEXT,verdict TEXT,rationale TEXT);
+  CREATE TABLE IF NOT EXISTS trust(source TEXT PRIMARY KEY,submitted INTEGER DEFAULT 0,accepted INTEGER DEFAULT 0,rejected INTEGER DEFAULT 0,wins INTEGER DEFAULT 0,losses INTEGER DEFAULT 0);
   """)
   defaults={"balance":"100.00","system_balance":"100.00","initial":"100.00","day_start":"100.00","day_key":datetime.now(timezone.utc).date().isoformat(),"locked":"0","lock_reason":"","gemini_status":"not_configured","gemini_last":"","advisor_status":"idle"}
   for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
@@ -53,6 +54,10 @@ def put(k,v):
  with db() as c: c.execute("INSERT INTO meta VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",(k,str(v)))
 def log(kind,actor,payload,level="INFO"):
  with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),level,kind,actor,json.dumps(payload,default=str)[:4000]))
+def record_signal(source,accepted):
+ source=str(source or "unknown")[:80]
+ with db() as c:
+  c.execute("INSERT INTO trust(source,submitted,accepted,rejected) VALUES(?,1,?,?) ON CONFLICT(source) DO UPDATE SET submitted=submitted+1,accepted=accepted+excluded.accepted,rejected=rejected+excluded.rejected",(source,1 if accepted else 0,0 if accepted else 1))
 def lock(reason):
  put("locked","1"); put("lock_reason",reason); log("SYSTEM_LOCK","risk_guard",{"reason":reason},"CRITICAL")
 def money(x): return format(D(x).quantize(Decimal("0.00000001")),"f")
@@ -147,12 +152,14 @@ def submit(d):
   ps=c.execute("SELECT qty,entry,stop FROM positions WHERE status='OPEN'").fetchall()
   agg=sum((abs(D(p["entry"])-D(p["stop"]))*D(p["qty"]) for p in ps),D("0"))
   if agg+risk>eq*TOTAL_RISK: raise ValueError("aggregate_risk_limit")
+ source=str(d.get("source","kai9000"))[:80]
  oid=str(d.get("client_order_id") or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20])
  with LOCK:
   with db() as c:
    c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
    c.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?)",(oid,s,side,str(qty),str(entry),str(stop),utc(),"OPEN","",""))
   post("open_fee:"+oid,-fee)
+ record_signal(source,True)
  log("PAPER_FILL","kai9000",{"id":oid,"symbol":s,"side":side,"qty":str(qty),"entry":str(entry),"stop":str(stop),"fee":str(fee)})
  return {"order_id":oid,"status":"FILLED_PAPER","entry":str(entry),"fee":str(fee)}
 def close_position(pid):
@@ -200,13 +207,15 @@ def snapshot():
   ts=[dict(x) for x in c.execute("SELECT * FROM positions ORDER BY opened DESC LIMIT 40")]
   ev=[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 60")]
   votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
- return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"gemini":{"status":get("gemini_status"),"last_check":get("gemini_last")},"advisor_status":get("advisor_status")}
+  trust=[dict(x) for x in c.execute("SELECT * FROM trust ORDER BY submitted DESC LIMIT 50")]
+ return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"last_check":get("gemini_last")},"advisor_status":get("advisor_status")}
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
  {"name":"get_risk_status","description":"Read drawdown limits, lock status, and Gemini supervisor freshness. Read-only.","inputSchema":{"type":"object","properties":{} }},
  {"name":"get_open_positions","description":"List current simulated open positions. Read-only.","inputSchema":{"type":"object","properties":{} }},
  {"name":"get_recent_trades","description":"Read recent simulated positions and closed trades. Read-only.","inputSchema":{"type":"object","properties":{} }},
+ {"name":"get_signal_trust","description":"Read the local signal-source trust bank: accepted/rejected signal counts and historical outcomes. Read-only.","inputSchema":{"type":"object","properties":{} }},
  {"name":"submit_paper_order","description":"Submit a simulated order only. Requires fresh trusted quotes, fresh Gemini review, a valid stop-loss, and all local risk checks.","inputSchema":{"type":"object","properties":{"symbol":{"type":"string","enum":["BTCUSDT","ETHUSDT","SOLUSDT","XAUUSD"]},"side":{"type":"string","enum":["LONG","SHORT"]},"qty":{"type":"string"},"stop_loss":{"type":"string"},"source":{"type":"string"},"client_order_id":{"type":"string"}},"required":["symbol","side","qty","stop_loss"]}},
  {"name":"close_paper_position","description":"Close an existing simulated position at the latest fresh quote. Does not place a real order.","inputSchema":{"type":"object","properties":{"position_id":{"type":"string"}},"required":["position_id"]}}
 ]
@@ -217,6 +226,7 @@ def mcp_call(name,args):
  if name=="get_risk_status": return {k:snapshot()[k] for k in ("locked","lock_reason","daily_drawdown_pct","overall_drawdown_pct","market_data_stale","gemini")}
  if name=="get_open_positions": return snapshot()["positions"]
  if name=="get_recent_trades": return snapshot()["trades"]
+ if name=="get_signal_trust": return snapshot()["signal_trust"]
  if name=="submit_paper_order": return submit(args)
  if name=="close_paper_position": return close_position(str(args.get("position_id","")))
  raise ValueError("unknown_tool")
@@ -264,6 +274,7 @@ class H(BaseHTTPRequestHandler):
       result=mcp_call(name,args)
       payload={"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False,default=str)}],"structuredContent":result,"isError":False}
      except Exception as e:
+      if name=="submit_paper_order": record_signal(args.get("source","kai9000"),False)
       payload={"content":[{"type":"text","text":str(e)[:500]}],"isError":True}
      return self.send(200,mcp_result(req_id,payload))
     if req_id is None: return self.send(202,{})
@@ -287,6 +298,9 @@ class H(BaseHTTPRequestHandler):
     put("locked","0"); put("lock_reason",""); log("MANUAL_UNLOCK","admin",{},"WARNING"); return self.send(200,{"ok":True})
    return self.send(404,{"error":"not_found"})
   except Exception as e:
+   if path=="/api/kai/orders":
+    try: record_signal(d.get("source","kai9000"),False)
+    except Exception: pass
    log("API_ERROR","kai" if kai else "admin",{"path":path,"error":str(e)[:250]},"ERROR")
    return self.send(400,{"error":str(e)[:250]})
 def main():
