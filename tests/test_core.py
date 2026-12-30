@@ -15,6 +15,7 @@ class HarnessTests(unittest.TestCase):
  def test_missing_quote_rejected(self):
   with self.assertRaises(ValueError): app.submit({"symbol":"XAUUSD","side":"LONG","qty":"0.001","stop_loss":"1"})
  def test_stop_direction_rejected(self):
+  app.put("gemini_status","ok"); app.put("gemini_last",app.utc())
   app.put_quote({"symbol":"BTCUSDT","bid":"69000","ask":"69010"})
   with self.assertRaisesRegex(ValueError,"invalid_stop_loss"):
    app.submit({"symbol":"BTCUSDT","side":"LONG","qty":"0.000001","stop_loss":"70000"})
