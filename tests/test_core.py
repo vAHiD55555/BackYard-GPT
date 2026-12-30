@@ -15,6 +15,15 @@ class HarnessTests(unittest.TestCase):
   app.log("TEST_PERSISTENCE","unit_test",{"ok":True})
   lines=app.EVENT_LOG.read_text(encoding="utf-8").splitlines()
   self.assertTrue(any(__import__("json").loads(line).get("kind")=="TEST_PERSISTENCE" for line in lines))
+ def test_daily_markdown_report(self):
+  app.put_quote({"symbol":"BTCUSDT","bid":"69000","ask":"69010","source":"test-feed"})
+  report=app.daily_report()
+  self.assertIn("# گزارش روزانه BackYard-GPT",report)
+  self.assertIn("BTCUSDT",report)
+  self.assertIn("حضور و عملکرد مدل‌ها",report)
+ def test_training_dataset_marks_review_required(self):
+  rows=app.training_dataset()
+  self.assertTrue(all(x["review_status"]=="needs_review" for x in rows))
  def test_dual_ledgers_reconcile(self): self.assertTrue(app.reconcile())
  def test_bad_symbol_rejected(self):
   with self.assertRaises(ValueError): app.put_quote({"symbol":"UNKNOWN","bid":"10","ask":"11"})
