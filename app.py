@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BackYard-GPT: paper-only multi-agent trading harness; Python stdlib only."""
 # Market data has a dedicated token; the trader cannot submit its own quotes.
-import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request
+import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request,uuid
 from decimal import Decimal
 from pathlib import Path
 from datetime import datetime,timezone
@@ -202,6 +202,24 @@ def snapshot():
   votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
  return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"gemini":{"status":get("gemini_status"),"last_check":get("gemini_last")},"advisor_status":get("advisor_status")}
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
+MCP_TOOLS=[
+ {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
+ {"name":"get_risk_status","description":"Read drawdown limits, lock status, and Gemini supervisor freshness. Read-only.","inputSchema":{"type":"object","properties":{} }},
+ {"name":"get_open_positions","description":"List current simulated open positions. Read-only.","inputSchema":{"type":"object","properties":{} }},
+ {"name":"get_recent_trades","description":"Read recent simulated positions and closed trades. Read-only.","inputSchema":{"type":"object","properties":{} }},
+ {"name":"submit_paper_order","description":"Submit a simulated order only. Requires fresh trusted quotes, fresh Gemini review, a valid stop-loss, and all local risk checks.","inputSchema":{"type":"object","properties":{"symbol":{"type":"string","enum":["BTCUSDT","ETHUSDT","SOLUSDT","XAUUSD"]},"side":{"type":"string","enum":["LONG","SHORT"]},"qty":{"type":"string"},"stop_loss":{"type":"string"},"source":{"type":"string"},"client_order_id":{"type":"string"}},"required":["symbol","side","qty","stop_loss"]}},
+ {"name":"close_paper_position","description":"Close an existing simulated position at the latest fresh quote. Does not place a real order.","inputSchema":{"type":"object","properties":{"position_id":{"type":"string"}},"required":["position_id"]}}
+]
+def mcp_result(req_id,result):
+ return {"jsonrpc":"2.0","id":req_id,"result":result}
+def mcp_call(name,args):
+ if name=="get_account_status": return {k:v for k,v in snapshot().items() if k not in {"events","votes","trades","positions"}}
+ if name=="get_risk_status": return {k:snapshot()[k] for k in ("locked","lock_reason","daily_drawdown_pct","overall_drawdown_pct","market_data_stale","gemini")}
+ if name=="get_open_positions": return snapshot()["positions"]
+ if name=="get_recent_trades": return snapshot()["trades"]
+ if name=="submit_paper_order": return submit(args)
+ if name=="close_paper_position": return close_position(str(args.get("position_id","")))
+ raise ValueError("unknown_tool")
 class H(BaseHTTPRequestHandler):
  def log_message(self,*a): pass
  def send(self,status,obj,ctype="application/json"):
@@ -227,7 +245,32 @@ class H(BaseHTTPRequestHandler):
    return self.send(200,{"trader":a,"system":b,"reconciled":reconcile()})
   return self.send(404,{"error":"not_found"})
  def do_POST(self):
-  path=urlparse(self.path).path; kai=path.startswith("/api/kai/")
+  path=urlparse(self.path).path
+  if path=="/mcp":
+   if not authorized(self.headers,KAI): return self.send(401,{"error":"unauthorized"})
+   try:
+    d=self.body(); method=d.get("method"); req_id=d.get("id")
+    if method=="notifications/initialized": return self.send(202,{})
+    if method=="initialize":
+     result={"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"backyard-gpt","version":"0.1.0"}}
+     body=mcp_result(req_id,result)
+     raw=json.dumps(body).encode()
+     self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(raw))); self.send_header("Mcp-Session-Id",str(uuid.uuid4())); self.end_headers(); self.wfile.write(raw); return
+    if method=="ping": return self.send(200,mcp_result(req_id,{}))
+    if method=="tools/list": return self.send(200,mcp_result(req_id,{"tools":MCP_TOOLS}))
+    if method=="tools/call":
+     params=d.get("params",{}); name=params.get("name",""); args=params.get("arguments",{})
+     try:
+      result=mcp_call(name,args)
+      payload={"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False,default=str)}],"structuredContent":result,"isError":False}
+     except Exception as e:
+      payload={"content":[{"type":"text","text":str(e)[:500]}],"isError":True}
+     return self.send(200,mcp_result(req_id,payload))
+    if req_id is None: return self.send(202,{})
+    return self.send(200,{"jsonrpc":"2.0","id":req_id,"error":{"code":-32601,"message":"Method not found"}})
+   except Exception as e:
+    return self.send(400,{"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":str(e)[:200]}})
+  kai=path.startswith("/api/kai/")
   if path=="/api/market/quotes":
    if not authorized(self.headers,MARKET): return self.send(401,{"error":"unauthorized"})
   elif not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
