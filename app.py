@@ -51,6 +51,9 @@ def init():
   c.executescript("""
   CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS quotes(symbol TEXT PRIMARY KEY,bid TEXT,ask TEXT,ts REAL,source TEXT);
+  CREATE TABLE IF NOT EXISTS quote_ticks(id INTEGER PRIMARY KEY,ts REAL,symbol TEXT,bid TEXT,ask TEXT,source TEXT);
+  CREATE INDEX IF NOT EXISTS idx_quote_ticks_ts_symbol ON quote_ticks(ts,symbol);
+  CREATE TABLE IF NOT EXISTS equity_marks(id INTEGER PRIMARY KEY,ts REAL,balance TEXT,equity TEXT,unrealized TEXT);
   CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,ts TEXT,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,status TEXT);
   CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,opened TEXT,status TEXT,exit TEXT,pnl TEXT);
   CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,ts TEXT,level TEXT,kind TEXT,actor TEXT,payload TEXT);
@@ -124,7 +127,10 @@ def quote(symbol):
 def put_quote(d):
  s=str(d.get("symbol","")).upper(); bid=D(d.get("bid")); ask=D(d.get("ask"))
  if s not in SYMBOLS or bid<=0 or ask<bid: raise ValueError("invalid_quote")
- with db() as c: c.execute("INSERT INTO quotes VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET bid=excluded.bid,ask=excluded.ask,ts=excluded.ts,source=excluded.source",(s,str(bid),str(ask),time.time(),str(d.get("source","adapter"))[:80]))
+ with db() as c:
+  now=time.time(); src=str(d.get("source","adapter"))[:80]
+  c.execute("INSERT INTO quotes VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET bid=excluded.bid,ask=excluded.ask,ts=excluded.ts,source=excluded.source",(s,str(bid),str(ask),now,src))
+  c.execute("INSERT INTO quote_ticks(ts,symbol,bid,ask,source) VALUES(?,?,?,?,?)",(now,s,str(bid),str(ask),src))
  log("QUOTE_UPDATE","market_adapter",{"symbol":s,"bid":str(bid),"ask":str(ask),"source":d.get("source","adapter")})
  # Trigger simulated protective stops immediately when a trusted quote crosses them.
  with db() as c: open_positions=c.execute("SELECT id,side,stop FROM positions WHERE symbol=? AND status='OPEN'",(s,)).fetchall()
@@ -224,7 +230,7 @@ def review_gemini():
   if verdict not in {"OK","WARN","PAUSE"}: verdict="WARN"
   put("gemini_status",verdict.lower()); put("gemini_last",utc())
   with db() as c: c.execute("INSERT INTO votes(ts,agent,verdict,rationale) VALUES(?,?,?,?)",(utc(),"gemini",verdict,str(obj.get("rationale",""))[:1500]))
-  log("GEMINI_REVIEW","gemini",{"verdict":verdict,"rationale":obj.get("rationale","")})
+  log("GEMINI_REVIEW","gemini",{"verdict":verdict,"rationale":obj.get("rationale",""),"model":GEMINI_MODEL})
   if verdict=="PAUSE": lock("gemini_supervisor_pause")
  except Exception as e:
   put("gemini_status","error"); log("GEMINI_ERROR","gemini",{"error":str(e)[:250]},"ERROR")
@@ -235,6 +241,7 @@ def supervisor():
   try:
    review_gemini()
    put("supervisor_last_cycle",utc())
+   mark_equity()
    put("supervisor_last_duration_ms",str(round((time.monotonic()-started)*1000,2)))
    put("supervisor_cycles",str(int(get("supervisor_cycles","0"))+1))
    log("SUPERVISOR_HEARTBEAT","system",{"cycle":int(get("supervisor_cycles","0")),"duration_ms":get("supervisor_last_duration_ms"),"gemini_status":get("gemini_status")})
@@ -259,6 +266,55 @@ def snapshot():
   trust=[dict(x) for x in c.execute("SELECT * FROM trust ORDER BY submitted DESC LIMIT 50")]
   quotes=[{"symbol":r["symbol"],"bid":r["bid"],"ask":r["ask"],"age_seconds":round(time.time()-r["ts"],1),"fresh":time.time()-r["ts"]<=45,"source":r["source"]} for r in c.execute("SELECT * FROM quotes")]
  return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"quotes":quotes,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status"),"runtime":{"uptime_seconds":round(time.time()-STARTED_AT,1),"pid":os.getpid(),"storage_path":str(DATA),"database_bytes":DB.stat().st_size if DB.exists() else 0,"event_log_bytes":EVENT_LOG.stat().st_size if EVENT_LOG.exists() else 0,"supervisor_cycles":int(get("supervisor_cycles","0")),"supervisor_last_cycle":get("supervisor_last_cycle"),"supervisor_last_duration_ms":get("supervisor_last_duration_ms"),"supervisor_last_error":get("supervisor_last_error"),"memory_peak_kb":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,"cpu_user_seconds":round(resource.getrusage(resource.RUSAGE_SELF).ru_utime,2),"cpu_system_seconds":round(resource.getrusage(resource.RUSAGE_SELF).ru_stime,2),"disk_free_bytes":os.statvfs(DATA).f_bavail*os.statvfs(DATA).f_frsize}}
+def mark_equity():
+ try:
+  bal=D(get("balance","100")); eq=bal+unrealized()
+  with db() as c: c.execute("INSERT INTO equity_marks(ts,balance,equity,unrealized) VALUES(?,?,?,?)",(time.time(),str(bal),str(eq),str(eq-bal)))
+ except Exception as e: log("EQUITY_MARK_ERROR","reporting",{"error":str(e)[:200]},"ERROR")
+def daily_report(day=None):
+ day=day or datetime.now(timezone.utc).date().isoformat()
+ start=datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp(); end=start+86400
+ lo=datetime.fromtimestamp(start,timezone.utc).isoformat(); hi=datetime.fromtimestamp(end,timezone.utc).isoformat()
+ with db() as c:
+  events=[dict(x) for x in c.execute("SELECT ts,level,kind,actor,payload FROM events WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
+  ticks=[dict(x) for x in c.execute("SELECT ts,symbol,bid,ask,source FROM quote_ticks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
+  closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened FROM positions WHERE status='CLOSED' AND opened>=? AND opened<?",(lo,hi))]
+  marks=[dict(x) for x in c.execute("SELECT ts,balance,equity,unrealized FROM equity_marks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
+  ledger=[dict(x) for x in c.execute("SELECT ts,event,amount,balance FROM trader_ledger WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
+  opened=c.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]
+ st=state(); opening=D(ledger[0]["balance"])-D(ledger[0]["amount"]) if ledger else D(get("day_start","100"))
+ ending=D(ledger[-1]["balance"]) if ledger else D(get("balance","100"))
+ realized=sum((D(x["pnl"] or "0") for x in closed),D("0"))
+ high=max((D(x["equity"]) for x in marks),default=D(st["equity"])); low=min((D(x["equity"]) for x in marks),default=D(st["equity"]))
+ models={}
+ for name in ("kai9000","gemini","cloudflare"):
+  mine=[e for e in events if e["actor"]==name or (name=="kai9000" and e["kind"].startswith("MCP_TOOL_")) or (name=="cloudflare" and e["kind"].startswith("CF_ADVISOR_")) or (name=="gemini" and e["kind"].startswith("GEMINI_"))]
+  good=sum(e["kind"] in {"MCP_TOOL_SUCCESS","GEMINI_REVIEW","CF_ADVISOR_SUCCESS"} for e in mine)
+  bad=sum(e["level"] in {"ERROR","CRITICAL"} or e["kind"] in {"MCP_TOOL_ERROR","GEMINI_ERROR"} for e in mine)
+  models[name]={"events":len(mine),"success":good,"errors":bad,"presence":round(100*good/len(mine),1) if mine else None}
+ market={}
+ for symbol in sorted({x["symbol"] for x in ticks}):
+  group=[x for x in ticks if x["symbol"]==symbol]
+  mids=[(D(x["bid"])+D(x["ask"]))/2 for x in group]; first,last=mids[0],mids[-1]
+  market[symbol]={"n":len(group),"change":(last-first)/first*100 if first else D("0"),"range":(max(mids)-min(mids))/first*100 if first else D("0")}
+ errors=[e for e in events if e["level"] in {"ERROR","CRITICAL"} or "ERROR" in e["kind"]]
+ lines=[f"# گزارش روزانه BackYard-GPT — {day} UTC","","> PAPER ONLY | سرمایه مبنا: 100 USD | اعداد فقط از داده‌های ثبت‌شده استخراج شده‌اند.","","## ۱. سرمایه و عملکرد حساب","",f"- موجودی آغاز روز: **{opening:.4f} USD**",f"- آخرین موجودی ثبت‌شده: **{ending:.4f} USD**",f"- تغییر موجودی: **{ending-opening:+.4f} USD**",f"- سود/زیان تحقق‌یافته معاملات بسته: **{realized:+.4f} USD**",f"- بیشینه/کمینه ارزش حساب ثبت‌شده: **{high:.4f} / {low:.4f} USD**",f"- ارزش حساب فعلی: **{D(st['equity']):.4f} USD**",f"- افت روزانه: **{st['daily_drawdown_pct']}%** | افت کل: **{st['overall_drawdown_pct']}%**",f"- معاملات بسته: **{len(closed)}** | موقعیت‌های باز فعلی: **{opened}**","","## ۲. افت‌وخیز بازار"]
+ if market:
+  for sym,v in market.items(): lines.append(f"- **{sym}**: {v['n']} به‌روزرسانی؛ تغییر اول تا آخر {v['change']:+.3f}%؛ دامنه مشاهده‌شده {v['range']:.3f}%.")
+ else: lines.append("- داده تاریخی قیمت امروز ثبت نشده؛ نوسان بازار قابل محاسبه نیست.")
+ lines += ["","## ۳. حضور و عملکرد مدل‌ها","","| مدل | رویداد | موفق | خطا | امتیاز حضور/سلامت | کیفیت تصمیم |","|---|---:|---:|---:|---:|---:|"]
+ for name,v in models.items(): lines.append(f"| {name} | {v['events']} | {v['success']} | {v['errors']} | {str(v['presence'])+'%' if v['presence'] is not None else 'N/A'} | N/A |")
+ lines += ["","امتیاز حضور/سلامت نسبت رویدادهای موفق قابل‌شناسایی به کل رویدادهاست؛ معیار کیفیت تصمیم نیست. کیفیت تا نمونه‌های کافی و قابل انتساب، N/A می‌ماند.","","## ۴. خطاها و هشدارها"]
+ if errors:
+  for e in errors[:40]: lines.append(f"- {e['ts']} **{e['kind']}** ({e['actor']}): {e['payload'][:300]}")
+ else: lines.append("- خطای ERROR/CRITICAL ثبت‌شده‌ای در بازه پیدا نشد.")
+ lines += ["","## ۵. داده آموزشی و بازبینی","",f"- رویدادهای بازه: {len(events)}؛ معاملات بسته دارای نتیجه: {len(closed)}.","- نمونه‌های آموزشی از معاملات بسته و نتیجه واقعی استخراج می‌شوند؛ استدلال یا داده ثبت‌نشده جعل نمی‌شود.","- نمونه‌ها ابتدا نیازمند بازبینی‌اند؛ فقط پس از تأیید وارد مجموعه معتبر می‌شوند.","- فعلاً مجموعه ارزیابی/آموزش آفلاین تولید می‌شود؛ هیچ مدل خودکار تغییر نمی‌کند.","","## ۶. کیفیت داده و محدودیت‌ها","",f"- تیک‌های قیمت: {len(ticks)}؛ نقاط ارزش حساب: {len(marks)}.","- نبود داده به‌معنای صفر یا موفقیت نیست. زمان‌ها UTC هستند.",""]
+ return "\n".join(lines)
+def training_dataset():
+ with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened FROM positions WHERE status='CLOSED' ORDER BY opened")]
+ for row in rows:
+  row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["source"]="paper_trade_outcome"
+ return rows
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
@@ -304,6 +360,19 @@ class H(BaseHTTPRequestHandler):
   if path in {"/api/status","/api/kai/status"}: return self.send(200,snapshot())
   if path=="/api/logs/export":
    return self.send(200,EVENT_LOG.read_text(encoding="utf-8") if EVENT_LOG.exists() else "","text/plain")
+  if path=="/api/reports/daily":
+   from urllib.parse import parse_qs
+   day=parse_qs(urlparse(self.path).query).get("date",[None])[0]
+   report=daily_report(day); report_dir=DATA/"reports"; report_dir.mkdir(parents=True,exist_ok=True)
+   report_path=report_dir/f"{day or datetime.now(timezone.utc).date().isoformat()}.md"
+   report_path.write_text(report,encoding="utf-8")
+   return self.send(200,{"date":day or datetime.now(timezone.utc).date().isoformat(),"markdown":report,"archive":str(report_path)})
+  if path=="/api/reports/daily/export":
+   from urllib.parse import parse_qs
+   day=parse_qs(urlparse(self.path).query).get("date",[datetime.now(timezone.utc).date().isoformat()])[0]
+   report=daily_report(day); report_dir=DATA/"reports"; report_dir.mkdir(parents=True,exist_ok=True); (report_dir/f"{day}.md").write_text(report,encoding="utf-8")
+   return self.send(200,report,"text/markdown")
+  if path=="/api/training/dataset": return self.send(200,{"examples":training_dataset(),"policy":"offline_review_only"})
   if path=="/api/logs":
    with db() as c: return self.send(200,{"events":[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100")]})
   if path=="/api/ledger":
