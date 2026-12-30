@@ -257,7 +257,13 @@ def consult_cf(question):
   log("CF_ADVISOR_SKIPPED","system",{"reason":"optional_credentials_missing"},"WARNING")
   return {"skipped":True,"reason":"cloudflare_not_configured"}
  url=f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/run/{CF_MODEL}"
- return request(url,{"messages":[{"role":"user","content":"You are an on-demand third opinion. Do not execute trades or override local risk rules. Question: "+question[:1200]+" Snapshot: "+json.dumps(snapshot())}]},{"Authorization":"Bearer "+CF_TOKEN})
+ try:
+  result=request(url,{"messages":[{"role":"user","content":"You are an on-demand third opinion. Do not execute trades or override local risk rules. Question: "+question[:1200]+" Snapshot: "+json.dumps(snapshot())}]},{"Authorization":"Bearer "+CF_TOKEN})
+  log("CF_ADVISOR_SUCCESS","cloudflare",{"model":CF_MODEL,"question":question[:300]})
+  return result
+ except Exception as e:
+  log("CF_ADVISOR_ERROR","cloudflare",{"model":CF_MODEL,"error":str(e)[:300]},"ERROR")
+  raise
 def snapshot():
  s=state()
  with db() as c:
@@ -284,9 +290,10 @@ def daily_report(day=None):
   closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' AND opened>=? AND opened<?",(lo,hi))]
   marks=[dict(x) for x in c.execute("SELECT ts,balance,equity,unrealized FROM equity_marks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
   ledger=[dict(x) for x in c.execute("SELECT ts,event,amount,balance FROM trader_ledger WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
+  prior=c.execute("SELECT balance FROM trader_ledger WHERE ts<? ORDER BY id DESC LIMIT 1",(lo,)).fetchone()
   opened=c.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]
- st=state(); opening=D(ledger[0]["balance"])-D(ledger[0]["amount"]) if ledger else D(get("day_start","100"))
- ending=D(ledger[-1]["balance"]) if ledger else D(get("balance","100"))
+ st=state(); opening=D(ledger[0]["balance"])-D(ledger[0]["amount"]) if ledger else D(prior["balance"] if prior else get("initial","100"))
+ ending=D(ledger[-1]["balance"]) if ledger else opening
  realized=sum((D(x["pnl"] or "0") for x in closed),D("0"))
  high=max((D(x["equity"]) for x in marks),default=D(st["equity"])); low=min((D(x["equity"]) for x in marks),default=D(st["equity"]))
  models={}
