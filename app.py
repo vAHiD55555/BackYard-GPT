@@ -153,7 +153,10 @@ def submit(d):
   agg=sum((abs(D(p["entry"])-D(p["stop"]))*D(p["qty"]) for p in ps),D("0"))
   if agg+risk>eq*TOTAL_RISK: raise ValueError("aggregate_risk_limit")
  source=str(d.get("source","kai9000"))[:80]
- oid=str(d.get("client_order_id") or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20])
+ cid=str(d.get("client_order_id",""))[:80]
+ safechars="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-"
+ if any(ch not in safechars for ch in source+cid): raise ValueError("invalid_source_or_client_order_id")
+ oid=cid or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20]
  with LOCK:
   with db() as c:
    c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
