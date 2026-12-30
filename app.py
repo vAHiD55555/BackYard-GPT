@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BackYard-GPT: paper-only multi-agent trading harness; Python stdlib only."""
 # Market data has a dedicated token; the trader cannot submit its own quotes.
-import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request
+import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request,resource
 from decimal import Decimal
 from pathlib import Path
 from datetime import datetime,timezone
@@ -79,8 +79,9 @@ def log(kind,actor,payload,level="INFO"):
   except Exception: pass
  try:
   LOG_DIR.mkdir(parents=True,exist_ok=True)
-  with open(EVENT_LOG,"a",encoding="utf-8") as f:
-   f.write(line+"\n"); f.flush(); os.fsync(f.fileno())
+  with LOCK:
+   with open(EVENT_LOG,"a",encoding="utf-8") as f:
+    f.write(line+"\n"); f.flush(); os.fsync(f.fileno())
  except Exception:
   try:
    with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),"ERROR","FILE_LOG_WRITE_FAILED","logger",json.dumps({"path":str(EVENT_LOG)})))
@@ -256,7 +257,7 @@ def snapshot():
   ev=[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 60")]
   votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
   trust=[dict(x) for x in c.execute("SELECT * FROM trust ORDER BY submitted DESC LIMIT 50")]
- return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status"),"runtime":{"uptime_seconds":round(time.time()-STARTED_AT,1),"pid":os.getpid(),"storage_path":str(DATA),"database_bytes":DB.stat().st_size if DB.exists() else 0,"event_log_bytes":EVENT_LOG.stat().st_size if EVENT_LOG.exists() else 0,"supervisor_cycles":int(get("supervisor_cycles","0")),"supervisor_last_cycle":get("supervisor_last_cycle"),"supervisor_last_duration_ms":get("supervisor_last_duration_ms"),"supervisor_last_error":get("supervisor_last_error")}}
+ return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status"),"runtime":{"uptime_seconds":round(time.time()-STARTED_AT,1),"pid":os.getpid(),"storage_path":str(DATA),"database_bytes":DB.stat().st_size if DB.exists() else 0,"event_log_bytes":EVENT_LOG.stat().st_size if EVENT_LOG.exists() else 0,"supervisor_cycles":int(get("supervisor_cycles","0")),"supervisor_last_cycle":get("supervisor_last_cycle"),"supervisor_last_duration_ms":get("supervisor_last_duration_ms"),"supervisor_last_error":get("supervisor_last_error"),"memory_peak_kb":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,"cpu_user_seconds":round(resource.getrusage(resource.RUSAGE_SELF).ru_utime,2),"cpu_system_seconds":round(resource.getrusage(resource.RUSAGE_SELF).ru_stime,2),"disk_free_bytes":os.statvfs(DATA).f_bavail*os.statvfs(DATA).f_frsize}}
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
