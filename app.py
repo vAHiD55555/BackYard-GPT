@@ -326,9 +326,11 @@ class H(BaseHTTPRequestHandler):
      params=d.get("params",{}); name=params.get("name",""); args=params.get("arguments",{})
      try:
       result=mcp_call(name,args)
+      log("MCP_TOOL_SUCCESS","kai9000",{"tool":name})
       payload={"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False,default=str)}],"structuredContent":result,"isError":False}
      except Exception as e:
       if name=="submit_paper_order": record_signal(args.get("source","kai9000"),False)
+      log("MCP_TOOL_ERROR","kai9000",{"tool":name,"error":str(e)[:400]},"ERROR")
       payload={"content":[{"type":"text","text":str(e)[:500]}],"isError":True}
      return self.send(200,mcp_result(req_id,payload))
     if req_id is None: return self.send(202,{})
