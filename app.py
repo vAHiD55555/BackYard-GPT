@@ -332,11 +332,13 @@ def daily_archive_loop():
  last=""
  while True:
   now=datetime.now(timezone.utc); today=now.date().isoformat()
-  if now.hour==0 and now.minute<2 and last!=today:
+  if last!=today:
    day=(now.date()-__import__("datetime").timedelta(days=1)).isoformat()
    try:
-    report=daily_report(day); folder=DATA/"reports"; folder.mkdir(parents=True,exist_ok=True); (folder/f"{day}.md").write_text(report,encoding="utf-8")
-    log("DAILY_REPORT_ARCHIVED","reporting",{"date":day,"path":str(folder/f"{day}.md")})
+    folder=DATA/"reports"; folder.mkdir(parents=True,exist_ok=True); target=folder/f"{day}.md"
+    if not target.exists():
+     report=daily_report(day); target.write_text(report,encoding="utf-8")
+     log("DAILY_REPORT_ARCHIVED","reporting",{"date":day,"path":str(target)})
    except Exception as e: log("DAILY_REPORT_ERROR","reporting",{"error":str(e)[:300]},"ERROR")
    last=today
   time.sleep(30)
