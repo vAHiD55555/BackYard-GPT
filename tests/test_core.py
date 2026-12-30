@@ -19,6 +19,14 @@ class HarnessTests(unittest.TestCase):
   app.put_quote({"symbol":"BTCUSDT","bid":"69000","ask":"69010"})
   with self.assertRaisesRegex(ValueError,"invalid_stop_loss"):
    app.submit({"symbol":"BTCUSDT","side":"LONG","qty":"0.000001","stop_loss":"70000"})
+ def test_stop_loss_auto_closes(self):
+  app.put("gemini_status","ok"); app.put("gemini_last",app.utc())
+  app.put_quote({"symbol":"ETHUSDT","bid":"3000","ask":"3001"})
+  result=app.submit({"symbol":"ETHUSDT","side":"LONG","qty":"0.0001","stop_loss":"2990","client_order_id":"stop-test-1"})
+  app.put_quote({"symbol":"ETHUSDT","bid":"2989","ask":"2990"})
+  with app.db() as c:
+   p=c.execute("SELECT status FROM positions WHERE id=?",(result["order_id"],)).fetchone()
+  self.assertEqual(p["status"],"CLOSED")
  def test_supervisor_fail_closed(self):
   app.put("gemini_status","not_configured"); app.put("gemini_last","")
   with self.assertRaisesRegex(ValueError,"gemini_supervision_missing_or_stale"):
