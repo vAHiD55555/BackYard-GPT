@@ -114,7 +114,9 @@ def state():
  od=max(D("0"),(initial-eq)/initial)
  if dd>=DAILY: lock("daily_drawdown_limit")
  if od>=OVERALL: lock("overall_drawdown_limit")
- return {"balance":money(bal),"equity":money(eq),"unrealized":money(eq-bal),"daily_drawdown_pct":money(dd*100),"overall_drawdown_pct":money(od*100),"locked":get("locked")=="1","lock_reason":get("lock_reason")}
+ with db() as c: symbols=[r["symbol"] for r in c.execute("SELECT DISTINCT symbol FROM positions WHERE status='OPEN'")]
+ stale=any(quote(symbol) is None for symbol in symbols)
+ return {"balance":money(bal),"equity":money(eq),"unrealized":money(eq-bal),"daily_drawdown_pct":money(dd*100),"overall_drawdown_pct":money(od*100),"market_data_stale":stale,"locked":get("locked")=="1","lock_reason":get("lock_reason")}
 def gemini_fresh():
  if not GEMINI or not get("gemini_last"): return False
  try: age=(datetime.now(timezone.utc)-datetime.fromisoformat(get("gemini_last"))).total_seconds()
@@ -134,7 +136,9 @@ def submit(d):
  if not q: raise ValueError("fresh_market_quote_required")
  entry=D(q["ask"] if side=="LONG" else q["bid"])
  if (side=="LONG" and stop>=entry) or (side=="SHORT" and stop<=entry): raise ValueError("invalid_stop_loss")
- fee=entry*qty*D("0.0006"); risk=abs(entry-stop)*qty+fee; eq=D(state()["equity"])
+ fee=entry*qty*D("0.0006"); risk=abs(entry-stop)*qty+fee; risk_state=state()
+ if risk_state["market_data_stale"]: raise ValueError("open_position_market_data_stale")
+ eq=D(risk_state["equity"])
  if get("locked")=="1": raise ValueError("system_locked")
  if risk>eq*TRADE_RISK: raise ValueError("per_trade_risk_limit")
  if entry*qty>eq*MAX_LEV: raise ValueError("leverage_limit")
