@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""BackYard-GPT: paper-only multi-agent trading harness; Python stdlib only."""
+import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request
+from decimal import Decimal
+from pathlib import Path
+from datetime import datetime,timezone
+from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+from urllib.parse import urlparse
+
+ROOT=Path(__file__).resolve().parent
+DATA=Path(os.getenv("BACKYARD_DATA_DIR",str(ROOT/"data")))
+DB=DATA/"backyard.sqlite3"
+ADMIN=os.getenv("BACKYARD_ADMIN_TOKEN","")
+KAI=os.getenv("KAI_API_TOKEN","")
+GEMINI=os.getenv("GEMINI_API_KEY","")
+GEMINI_MODEL=os.getenv("GEMINI_MODEL","gemini-2.5-flash")
+CF_ACCOUNT=os.getenv("CLOUDFLARE_ACCOUNT_ID","")
+CF_TOKEN=os.getenv("CLOUDFLARE_API_TOKEN","")
+CF_MODEL=os.getenv("CLOUDFLARE_MODEL","@cf/meta/llama-3.1-8b-instruct")
+PORT=int(os.getenv("PORT","8080"))
+DAILY=Decimal(os.getenv("MAX_DAILY_DRAWDOWN","0.04"))
+OVERALL=Decimal(os.getenv("MAX_OVERALL_DRAWDOWN","0.10"))
+TRADE_RISK=Decimal(os.getenv("MAX_TRADE_RISK","0.005"))
+TOTAL_RISK=Decimal(os.getenv("MAX_TOTAL_OPEN_RISK","0.015"))
+MAX_LEV=Decimal(os.getenv("MAX_LEVERAGE","2"))
+SYMBOLS={"BTCUSDT","ETHUSDT","SOLUSDT","XAUUSD"}
+LOCK=threading.RLock()
+D=lambda x: Decimal(str(x))
+def utc(): return datetime.now(timezone.utc).isoformat()
+def db():
+ DATA.mkdir(parents=True,exist_ok=True); c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row
+ c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA foreign_keys=ON"); return c
+def init():
+ with db() as c:
+  c.executescript("""
+  CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS quotes(symbol TEXT PRIMARY KEY,bid TEXT,ask TEXT,ts REAL,source TEXT);
+  CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,ts TEXT,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,status TEXT);
+  CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,opened TEXT,status TEXT,exit TEXT,pnl TEXT);
+  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,ts TEXT,level TEXT,kind TEXT,actor TEXT,payload TEXT);
+  CREATE TABLE IF NOT EXISTS trader_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
+  CREATE TABLE IF NOT EXISTS system_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
+  CREATE TABLE IF NOT EXISTS votes(id INTEGER PRIMARY KEY,ts TEXT,agent TEXT,verdict TEXT,rationale TEXT);
+  """)
+  defaults={"balance":"100.00","system_balance":"100.00","initial":"100.00","day_start":"100.00","day_key":datetime.now(timezone.utc).date().isoformat(),"locked":"0","lock_reason":"","gemini_status":"not_configured","gemini_last":"","advisor_status":"idle"}
+  for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
+def get(k,default=""):
+ with db() as c:
+  r=c.execute("SELECT v FROM meta WHERE k=?",(k,)).fetchone(); return r["v"] if r else default
+def put(k,v):
+ with db() as c: c.execute("INSERT INTO meta VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",(k,str(v)))
+def log(kind,actor,payload,level="INFO"):
+ with db() as c: c.execute("INSERT INTO events(ts,level,kind,actor,payload) VALUES(?,?,?,?,?)",(utc(),level,kind,actor,json.dumps(payload,default=str)[:4000]))
+def lock(reason):
+ put("locked","1"); put("lock_reason",reason); log("SYSTEM_LOCK","risk_guard",{"reason":reason},"CRITICAL")
+def money(x): return format(D(x).quantize(Decimal("0.00000001")),"f")
+def reconcile():
+ with db() as c:
+  a=c.execute("SELECT event,amount,balance FROM trader_ledger ORDER BY id").fetchall()
+  b=c.execute("SELECT event,amount,balance FROM system_ledger ORDER BY id").fetchall()
+ if len(a)!=len(b): lock("dual_ledger_count_mismatch"); return False
+ x=y=D("100")
+ for p,q in zip(a,b):
+  x+=D(p["amount"]); y+=D(q["amount"])
+  if p["event"]!=q["event"] or D(p["amount"])!=D(q["amount"]) or x!=D(p["balance"]) or y!=D(q["balance"]) or x!=y:
+   lock("dual_ledger_mismatch"); return False
+ if x!=D(get("balance")) or y!=D(get("system_balance")): lock("dual_ledger_balance_mismatch"); return False
+ return True
+def post(event,amount):
+ amount=D(amount); ts=utc()
+ with db() as c:
+  tb=D(c.execute("SELECT v FROM meta WHERE k='balance'").fetchone()[0])+amount
+  sb=D(c.execute("SELECT v FROM meta WHERE k='system_balance'").fetchone()[0])+amount
+  for table,bal,gen in (("trader_ledger",tb,"TRADER"),("system_ledger",sb,"SYSTEM")):
+   row=c.execute(f"SELECT hash FROM {table} ORDER BY id DESC LIMIT 1").fetchone()
+   prev=row["hash"] if row else gen
+   digest=hashlib.sha256(f"{prev}|{event}|{amount}|{bal}|{ts}".encode()).hexdigest()
+   c.execute(f"INSERT INTO {table}(ts,event,amount,balance,hash) VALUES(?,?,?,?,?)",(ts,event,str(amount),str(bal),digest))
+  c.execute("UPDATE meta SET v=? WHERE k='balance'",(str(tb),)); c.execute("UPDATE meta SET v=? WHERE k='system_balance'",(str(sb),))
+ if not reconcile(): raise ValueError("dual_ledger_mismatch")
+ return tb
+def quote(symbol):
+ with db() as c: r=c.execute("SELECT * FROM quotes WHERE symbol=?",(symbol,)).fetchone()
+ return r if r and time.time()-r["ts"]<=45 else None
+def put_quote(d):
+ s=str(d.get("symbol","")).upper(); bid=D(d.get("bid")); ask=D(d.get("ask"))
+ if s not in SYMBOLS or bid<=0 or ask<bid: raise ValueError("invalid_quote")
+ with db() as c: c.execute("INSERT INTO quotes VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET bid=excluded.bid,ask=excluded.ask,ts=excluded.ts,source=excluded.source",(s,str(bid),str(ask),time.time(),str(d.get("source","adapter"))[:80]))
+ log("QUOTE_UPDATE","market_adapter",{"symbol":s,"source":d.get("source","adapter")})
+def unrealized():
+ total=D("0")
+ with db() as c:
+  ps=c.execute("SELECT * FROM positions WHERE status='OPEN'").fetchall()
+  qs={r["symbol"]:r for r in c.execute("SELECT * FROM quotes")}
+ for p in ps:
+  q=qs.get(p["symbol"])
+  if q and time.time()-q["ts"]<=45:
+   mark=(D(q["bid"])+D(q["ask"]))/2
+   total+=(mark-D(p["entry"]))*D(p["qty"])*(1 if p["side"]=="LONG" else -1)
+ return total
+def state():
+ bal=D(get("balance")); eq=bal+unrealized(); initial=D(get("initial")); day=D(get("day_start"))
+ dd=max(D("0"),(day-eq)/day) if day else D("0")
+ od=max(D("0"),(initial-eq)/initial)
+ if dd>=DAILY: lock("daily_drawdown_limit")
+ if od>=OVERALL: lock("overall_drawdown_limit")
+ return {"balance":money(bal),"equity":money(eq),"unrealized":money(eq-bal),"daily_drawdown_pct":money(dd*100),"overall_drawdown_pct":money(od*100),"locked":get("locked")=="1","lock_reason":get("lock_reason")}
+def gemini_fresh():
+ if not GEMINI or not get("gemini_last"): return False
+ try: age=(datetime.now(timezone.utc)-datetime.fromisoformat(get("gemini_last"))).total_seconds()
+ except Exception: return False
+ return age<=150 and get("gemini_status") in {"ok","warn"}
+def submit(d):
+ allowed={"symbol","side","qty","stop_loss","source","client_order_id"}
+ if not isinstance(d,dict) or set(d)-allowed: raise ValueError("invalid_order_schema")
+ s=str(d.get("symbol","")).upper(); side=str(d.get("side","")).upper()
+ if s not in SYMBOLS or side not in {"LONG","SHORT"}: raise ValueError("instrument_or_side_not_allowed")
+ qty=D(d.get("qty")); stop=D(d.get("stop_loss"))
+ if qty<=0 or stop<=0: raise ValueError("positive_qty_and_stop_required")
+ if get("locked")=="1": raise ValueError("system_locked")
+ if not gemini_fresh(): raise ValueError("gemini_supervision_missing_or_stale")
+ if not reconcile(): raise ValueError("ledger_locked")
+ q=quote(s)
+ if not q: raise ValueError("fresh_market_quote_required")
+ entry=D(q["ask"] if side=="LONG" else q["bid"])
+ if (side=="LONG" and stop>=entry) or (side=="SHORT" and stop<=entry): raise ValueError("invalid_stop_loss")
+ fee=entry*qty*D("0.0006"); risk=abs(entry-stop)*qty+fee; eq=D(state()["equity"])
+ if risk>eq*TRADE_RISK: raise ValueError("per_trade_risk_limit")
+ if entry*qty>eq*MAX_LEV: raise ValueError("leverage_limit")
+ with db() as c:
+  if d.get("client_order_id") and c.execute("SELECT 1 FROM orders WHERE id=?",(str(d["client_order_id"]),)).fetchone(): raise ValueError("duplicate_order")
+  ps=c.execute("SELECT qty,entry,stop FROM positions WHERE status='OPEN'").fetchall()
+  agg=sum((abs(D(p["entry"])-D(p["stop"]))*D(p["qty"]) for p in ps),D("0"))
+  if agg+risk>eq*TOTAL_RISK: raise ValueError("aggregate_risk_limit")
+ oid=str(d.get("client_order_id") or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20])
+ with LOCK:
+  with db() as c:
+   c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
+   c.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?)",(oid,s,side,str(qty),str(entry),str(stop),utc(),"OPEN","",""))
+  post("open_fee:"+oid,-fee)
+ log("PAPER_FILL","kai9000",{"id":oid,"symbol":s,"side":side,"qty":str(qty),"entry":str(entry),"stop":str(stop),"fee":str(fee)})
+ return {"order_id":oid,"status":"FILLED_PAPER","entry":str(entry),"fee":str(fee)}
+def close_position(pid):
+ with LOCK:
+  with db() as c: p=c.execute("SELECT * FROM positions WHERE id=? AND status='OPEN'",(pid,)).fetchone()
+  if not p: raise ValueError("position_not_open")
+  q=quote(p["symbol"])
+  if not q: raise ValueError("fresh_market_quote_required")
+  ex=D(q["bid"] if p["side"]=="LONG" else q["ask"]); qty=D(p["qty"]); en=D(p["entry"])
+  gross=(ex-en)*qty*(1 if p["side"]=="LONG" else -1); fee=ex*qty*D("0.0006"); net=gross-fee
+  with db() as c: c.execute("UPDATE positions SET status='CLOSED',exit=?,pnl=? WHERE id=?",(str(ex),str(net),pid))
+  post("close_net:"+pid,net); log("PAPER_CLOSE","admin",{"id":pid,"gross":str(gross),"fee":str(fee),"net":str(net)})
+  return {"position_id":pid,"net_pnl":str(net)}
+def request(url,payload,headers=None):
+ data=json.dumps(payload).encode(); req=urllib.request.Request(url,data=data,headers={"Content-Type":"application/json",**(headers or {})})
+ with urllib.request.urlopen(req,timeout=15) as r: return json.loads(r.read().decode())
+def review_gemini():
+ if not GEMINI: put("gemini_status","not_configured"); return
+ snap=snapshot()
+ prompt=("Act as permanent independent supervisor for a PAPER ONLY harness. You cannot trade or alter rules. "
+ "Review risk, data freshness, open positions and agent conduct. Return JSON with verdict OK, WARN, or PAUSE and rationale. "
+ "Only use PAUSE for a material safety concern. Snapshot: "+json.dumps(snap))
+ url=f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI}"
+ try:
+  r=request(url,{"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json"}})
+  obj=json.loads(r["candidates"][0]["content"]["parts"][0]["text"]); verdict=str(obj.get("verdict","WARN")).upper()
+  if verdict not in {"OK","WARN","PAUSE"}: verdict="WARN"
+  put("gemini_status",verdict.lower()); put("gemini_last",utc())
+  with db() as c: c.execute("INSERT INTO votes(ts,agent,verdict,rationale) VALUES(?,?,?,?)",(utc(),"gemini",verdict,str(obj.get("rationale",""))[:1500]))
+  log("GEMINI_REVIEW","gemini",{"verdict":verdict,"rationale":obj.get("rationale","")})
+  if verdict=="PAUSE": lock("gemini_supervisor_pause")
+ except Exception as e:
+  put("gemini_status","error"); log("GEMINI_ERROR","gemini",{"error":str(e)[:250]},"ERROR")
+def supervisor():
+ while True:
+  review_gemini(); time.sleep(60)
+def consult_cf(question):
+ if not CF_ACCOUNT or not CF_TOKEN: raise ValueError("cloudflare_advisor_not_configured")
+ url=f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/run/{CF_MODEL}"
+ return request(url,{"messages":[{"role":"user","content":"You are an on-demand third opinion. Do not execute trades or override local risk rules. Question: "+question[:1200]+" Snapshot: "+json.dumps(snapshot())}]},{"Authorization":"Bearer "+CF_TOKEN})
+def snapshot():
+ s=state()
+ with db() as c:
+  ps=[dict(x) for x in c.execute("SELECT * FROM positions WHERE status='OPEN' ORDER BY opened DESC")]
+  ts=[dict(x) for x in c.execute("SELECT * FROM positions ORDER BY opened DESC LIMIT 40")]
+  ev=[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 60")]
+  votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
+ return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"gemini":{"status":get("gemini_status"),"last_check":get("gemini_last")},"advisor_status":get("advisor_status")}
+def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
+class H(BaseHTTPRequestHandler):
+ def log_message(self,*a): pass
+ def send(self,status,obj,ctype="application/json"):
+  b=(json.dumps(obj,ensure_ascii=False,default=str) if ctype.startswith("application/json") else obj).encode() if isinstance(obj,str) else json.dumps(obj,ensure_ascii=False,default=str).encode()
+  self.send_response(status); self.send_header("Content-Type",ctype+"; charset=utf-8"); self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(b)
+ def body(self):
+  n=int(self.headers.get("Content-Length","0"))
+  if n>12000: raise ValueError("payload_too_large")
+  return json.loads(self.rfile.read(n) or b"{}")
+ def do_GET(self):
+  path=urlparse(self.path).path
+  if path=="/": return self.send(200,(ROOT/"static/index.html").read_text(encoding="utf-8"),"text/html")
+  if path=="/healthz": return self.send(200,{"ok":True,"mode":"PAPER_ONLY"})
+  kai=path.startswith("/api/kai/")
+  if not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
+  if path in {"/api/status","/api/kai/status"}: return self.send(200,snapshot())
+  if path=="/api/logs":
+   with db() as c: return self.send(200,{"events":[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100")]})
+  if path=="/api/ledger":
+   with db() as c:
+    a=[dict(x) for x in c.execute("SELECT * FROM trader_ledger ORDER BY id DESC LIMIT 100")]
+    b=[dict(x) for x in c.execute("SELECT * FROM system_ledger ORDER BY id DESC LIMIT 100")]
+   return self.send(200,{"trader":a,"system":b,"reconciled":reconcile()})
+  return self.send(404,{"error":"not_found"})
+ def do_POST(self):
+  path=urlparse(self.path).path; kai=path.startswith("/api/kai/")
+  if not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
+  try:
+   d=self.body()
+   if path=="/api/kai/orders": return self.send(201,submit(d))
+   if path in {"/api/kai/quotes","/api/quotes"}: put_quote(d); return self.send(200,{"ok":True})
+   if path=="/api/positions/close": return self.send(200,close_position(str(d.get("position_id",""))))
+   if path=="/api/supervisor/check": review_gemini(); return self.send(200,{"status":get("gemini_status"),"last_check":get("gemini_last")})
+   if path=="/api/advisor/consult":
+    put("advisor_status","working"); result=consult_cf(str(d.get("question",""))); put("advisor_status","completed"); log("CF_ADVISOR","cloudflare",{"question":str(d.get("question",""))[:300]}); return self.send(200,{"result":result})
+   if path=="/api/system/unlock":
+    if d.get("confirm")!="I_ACCEPT_PAPER_RISK": return self.send(400,{"error":"explicit_confirmation_required"})
+    put("locked","0"); put("lock_reason",""); log("MANUAL_UNLOCK","admin",{},"WARNING"); return self.send(200,{"ok":True})
+   return self.send(404,{"error":"not_found"})
+  except Exception as e:
+   log("API_ERROR","kai" if kai else "admin",{"path":path,"error":str(e)[:250]},"ERROR")
+   return self.send(400,{"error":str(e)[:250]})
+def main():
+ init()
+ threading.Thread(target=supervisor,daemon=True,name="gemini-supervisor").start()
+ if not ADMIN or not KAI: print("WARNING: admin and Kai bearer tokens must be configured")
+ print(f"BackYard-GPT PAPER_ONLY on 0.0.0.0:{PORT}")
+ ThreadingHTTPServer(("0.0.0.0",PORT),H).serve_forever()
+if __name__=="__main__": main()
