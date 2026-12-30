@@ -159,7 +159,7 @@ def submit(d):
  oid=cid or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20]
  with LOCK:
   with db() as c:
-   c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
+   c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
    c.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?)",(oid,s,side,str(qty),str(entry),str(stop),utc(),"OPEN","",""))
   post("open_fee:"+oid,-fee)
  record_signal(source,True)
