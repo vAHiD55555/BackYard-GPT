@@ -9,6 +9,15 @@ from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
 ROOT=Path(__file__).resolve().parent
+def load_env_file():
+ p=ROOT/".env"
+ if not p.exists(): return
+ for line in p.read_text(encoding="utf-8").splitlines():
+  line=line.strip()
+  if not line or line.startswith("#") or "=" not in line: continue
+  k,v=line.split("=",1); k=k.strip(); v=v.strip().strip('"').strip("'")
+  if k and k not in os.environ: os.environ[k]=v
+load_env_file()
 DATA=Path(os.getenv("BACKYARD_DATA_DIR",str(ROOT/"data")))
 DB=DATA/"backyard.sqlite3"
 ADMIN=os.getenv("BACKYARD_ADMIN_TOKEN","")
