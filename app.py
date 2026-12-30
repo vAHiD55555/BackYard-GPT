@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BackYard-GPT: paper-only multi-agent trading harness; Python stdlib only."""
 # Market data has a dedicated token; the trader cannot submit its own quotes.
-import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request,uuid
+import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request
 from decimal import Decimal
 from pathlib import Path
 from datetime import datetime,timezone
@@ -277,7 +277,7 @@ class H(BaseHTTPRequestHandler):
      result={"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"backyard-gpt","version":"0.1.0"}}
      body=mcp_result(req_id,result)
      raw=json.dumps(body).encode()
-     self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(raw))); self.send_header("Mcp-Session-Id",str(uuid.uuid4())); self.end_headers(); self.wfile.write(raw); return
+     self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(raw))); self.end_headers(); self.wfile.write(raw); return
     if method=="ping": return self.send(200,mcp_result(req_id,{}))
     if method=="tools/list": return self.send(200,mcp_result(req_id,{"tools":MCP_TOOLS}))
     if method=="tools/call":
