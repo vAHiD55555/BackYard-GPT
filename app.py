@@ -56,6 +56,8 @@ def init():
   CREATE TABLE IF NOT EXISTS equity_marks(id INTEGER PRIMARY KEY,ts REAL,balance TEXT,equity TEXT,unrealized TEXT);
   CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,ts TEXT,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,status TEXT);
   CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,opened TEXT,status TEXT,exit TEXT,pnl TEXT);
+  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}: c.execute("ALTER TABLE positions ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
+  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(orders)")}: c.execute("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
   CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,ts TEXT,level TEXT,kind TEXT,actor TEXT,payload TEXT);
   CREATE TABLE IF NOT EXISTS trader_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS system_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
@@ -197,8 +199,8 @@ def submit(d):
  oid=cid or hashlib.sha256(f"{time.time_ns()}|{s}|{side}".encode()).hexdigest()[:20]
  with LOCK:
   with db() as c:
-   c.execute("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER"))
-   c.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?)",(oid,s,side,str(qty),str(entry),str(stop),utc(),"OPEN","",""))
+   c.execute("INSERT INTO orders(id,ts,symbol,side,qty,entry,stop,status,source) VALUES(?,?,?,?,?,?,?,?,?)",(oid,utc(),s,side,str(qty),str(entry),str(stop),"FILLED_PAPER",source))
+   c.execute("INSERT INTO positions(id,symbol,side,qty,entry,stop,opened,status,exit,pnl,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(oid,s,side,str(qty),str(entry),str(stop),utc(),"OPEN","","",source))
   post("open_fee:"+oid,-fee)
  record_signal(source,True)
  log("PAPER_FILL","kai9000",{"id":oid,"symbol":s,"side":side,"qty":str(qty),"entry":str(entry),"stop":str(stop),"fee":str(fee)})
@@ -312,7 +314,7 @@ def daily_report(day=None):
  lines += ["","## ۵. داده آموزشی و بازبینی","",f"- رویدادهای بازه: {len(events)}؛ معاملات بسته دارای نتیجه: {len(closed)}.","- نمونه‌های آموزشی از معاملات بسته و نتیجه واقعی استخراج می‌شوند؛ استدلال یا داده ثبت‌نشده جعل نمی‌شود.","- نمونه‌ها ابتدا نیازمند بازبینی‌اند؛ فقط پس از تأیید وارد مجموعه معتبر می‌شوند.","- فعلاً مجموعه ارزیابی/آموزش آفلاین تولید می‌شود؛ هیچ مدل خودکار تغییر نمی‌کند.","","## ۶. کیفیت داده و محدودیت‌ها","",f"- تیک‌های قیمت: {len(ticks)}؛ نقاط ارزش حساب: {len(marks)}.","- نبود داده به‌معنای صفر یا موفقیت نیست. زمان‌ها UTC هستند.",""]
  return "\n".join(lines)
 def training_dataset():
- with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened FROM positions WHERE status='CLOSED' ORDER BY opened")]
+ with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' ORDER BY opened")]
  for row in rows:
   row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["source"]="paper_trade_outcome"
  return rows
