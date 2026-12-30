@@ -11,9 +11,10 @@
    - `GEMINI_API_KEY`
    - `CLOUDFLARE_ACCOUNT_ID`
    - `CLOUDFLARE_API_TOKEN`
-6. Put HTTPS in front of the service before allowing remote access.
-7. Verify `/healthz`, open `/`, authenticate as admin, and confirm PAPER ONLY.
-8. Add a trusted market-data adapter using `POST /api/market/quotes` and `MARKET_DATA_TOKEN`. Quotes older than 45 seconds are rejected.
-9. Restart and verify that SQLite balance, positions, events and both ledgers persist.
+6. Create a root-level `.env` from `.env.example` and replace every placeholder with a unique secret. The app reads this file using Python standard library code; alternatively set the same variables in the host environment panel. Never commit the real `.env` file.\n7. Put HTTPS in front of the service before allowing remote access.
+8. Verify `/healthz`, open `/`, authenticate as admin, and confirm PAPER ONLY.
+9. Add a trusted market-data adapter using `POST /api/market/quotes` and `MARKET_DATA_TOKEN`. Quotes older than 45 seconds are rejected.
+10. Restart and verify that SQLite balance, positions, events and both ledgers persist.
 
 Never expose an unauthenticated dashboard. Never configure exchange trading keys. KataBump storage persistence and port rules must be confirmed against the actual plan before deployment.
+\nFree plan reminder: KataBump's published free tier has 308 MB RAM, 716 MB disk and a four-day renewal cycle. Set reminders and keep off-host backups of the SQLite database; confirm the public HTTP port/domain mapping in your actual panel before exposing MCP.\n
