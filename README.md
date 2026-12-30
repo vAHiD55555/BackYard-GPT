@@ -32,7 +32,7 @@ Configure Kai as an authenticated HTTP/MCP client:
 - `GET /api/kai/status`
 - `POST /api/kai/orders`
 
-A separate trusted market-data adapter publishes quotes to `POST /api/market/quotes` using `MARKET_DATA_TOKEN`. Kai must not receive this token.
+A separate trusted market-data adapter publishes quotes to `POST /api/market/quotes` using `MARKET_DATA_TOKEN`. Kai must not receive this token. Quotes are rejected after 45 seconds; a quote crossing an open stop automatically closes that simulated position.
 
 Order JSON: `symbol`, `side` (`LONG`/`SHORT`), `qty`, `stop_loss`, optional `source`, optional `client_order_id`.
 
