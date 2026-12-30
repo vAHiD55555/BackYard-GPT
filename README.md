@@ -1,0 +1,49 @@
+# BackYard-GPT
+
+Mobile-first, paper-only multi-agent trading harness. Kai9000 is the trader, Gemini is the permanent supervisor, Cloudflare Workers AI is an on-demand third opinion, and BackYard Core owns execution permission.
+
+## Safety
+
+- PAPER ONLY: no exchange trading API, wallet, withdrawal, or live-order integration.
+- Starting virtual equity: USD 100.
+- No order without a fresh trusted market quote, valid stop-loss, position sizing and risk checks.
+- Gemini supervision is intended to be continuous; missing or stale supervision must block new entries.
+- Cloudflare advisor is invoked only by an authorized human and cannot execute orders.
+- Never give Kai the admin token or model-provider secrets.
+
+## Run
+
+Python 3.10+; standard library only.
+
+```sh
+export BACKYARD_ADMIN_TOKEN='use-a-long-random-secret'
+export KAI_API_TOKEN='use-a-different-long-random-secret'
+export GEMINI_API_KEY='your-gemini-key'
+python app.py
+```
+
+Open `/` over HTTPS. Store SQLite data on persistent storage. Configure `BACKYARD_DATA_DIR` and `PORT` as needed.
+
+## Kai9000 entry
+
+Configure Kai as an authenticated HTTP/MCP client:
+- Base URL: `https://YOUR-KATABUMP-DOMAIN`
+- Header: `Authorization: Bearer $KAI_API_TOKEN`
+- `GET /api/kai/status`
+- `POST /api/kai/orders`
+
+Order JSON: `symbol`, `side` (`LONG`/`SHORT`), `qty`, `stop_loss`, optional `source`, optional `client_order_id`.
+
+This repository's initial gateway is HTTP, not yet a complete MCP Streamable HTTP server. If Kai requires MCP-only integration, add a thin MCP adapter that exposes only the Kai endpoints.
+
+## API
+
+Admin: `GET /api/status`, `/api/logs`, `/api/ledger`; `POST /api/quotes`, `/api/supervisor/check`, `/api/advisor/consult`, `/api/positions/close`, `/api/system/unlock`.
+
+Kai: `GET /api/kai/status`, `POST /api/kai/orders`, `POST /api/kai/quotes`.
+
+`/healthz` is public. All other API routes require Bearer auth.
+
+## Current limitations
+
+Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. Validate all safety and accounting behavior before unattended tests. No live trading.
