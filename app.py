@@ -218,11 +218,13 @@ class H(BaseHTTPRequestHandler):
   return self.send(404,{"error":"not_found"})
  def do_POST(self):
   path=urlparse(self.path).path; kai=path.startswith("/api/kai/")
-  if not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
+  if path=="/api/market/quotes":
+   if not authorized(self.headers,MARKET): return self.send(401,{"error":"unauthorized"})
+  elif not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
   try:
    d=self.body()
    if path=="/api/kai/orders": return self.send(201,submit(d))
-   if path=="/api/quotes": put_quote(d); return self.send(200,{"ok":True})
+   if path in {"/api/quotes","/api/market/quotes"}: put_quote(d); return self.send(200,{"ok":True})
    if path=="/api/positions/close": return self.send(200,close_position(str(d.get("position_id",""))))
    if path=="/api/supervisor/check": review_gemini(); return self.send(200,{"status":get("gemini_status"),"last_check":get("gemini_last")})
    if path=="/api/advisor/consult":
