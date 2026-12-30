@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """BackYard-GPT: paper-only multi-agent trading harness; Python stdlib only."""
+# Market data has a dedicated token; the trader cannot submit its own quotes.
 import os,json,time,hmac,hashlib,sqlite3,threading,urllib.request
 from decimal import Decimal
 from pathlib import Path
