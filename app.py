@@ -89,6 +89,11 @@ def put_quote(d):
  if s not in SYMBOLS or bid<=0 or ask<bid: raise ValueError("invalid_quote")
  with db() as c: c.execute("INSERT INTO quotes VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET bid=excluded.bid,ask=excluded.ask,ts=excluded.ts,source=excluded.source",(s,str(bid),str(ask),time.time(),str(d.get("source","adapter"))[:80]))
  log("QUOTE_UPDATE","market_adapter",{"symbol":s,"source":d.get("source","adapter")})
+ # Trigger simulated protective stops immediately when a trusted quote crosses them.
+ with db() as c: open_positions=c.execute("SELECT id,side,stop FROM positions WHERE symbol=? AND status='OPEN'",(s,)).fetchall()
+ for p in open_positions:
+  crossed=(p["side"]=="LONG" and bid<=D(p["stop"])) or (p["side"]=="SHORT" and ask>=D(p["stop"]))
+  if crossed: close_position(p["id"])
 def unrealized():
  total=D("0")
  with db() as c:
@@ -239,6 +244,7 @@ class H(BaseHTTPRequestHandler):
    return self.send(400,{"error":str(e)[:250]})
 def main():
  init()
+ if not reconcile(): lock("startup_ledger_reconciliation_failed")
  threading.Thread(target=supervisor,daemon=True,name="gemini-supervisor").start()
  if not ADMIN or not KAI: print("WARNING: admin and Kai bearer tokens must be configured")
  print(f"BackYard-GPT PAPER_ONLY on 0.0.0.0:{PORT}")
