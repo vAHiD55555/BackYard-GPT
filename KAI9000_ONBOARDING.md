@@ -4,8 +4,15 @@
 Kai9000 is the primary paper trader. It proposes and manages simulated positions but is not the risk authority.
 
 ## Connection
-- Base URL: `https://YOUR-KATABUMP-DOMAIN`
-- Header: `Authorization: Bearer <KAI_API_TOKEN>`
+In Kai Android/Web app, open **Settings → Tools → MCP Servers → Add MCP Server**:
+- Name: `BackYard-GPT`
+- URL: `https://YOUR-KATABUMP-DOMAIN/mcp`
+- Custom header: `Authorization` = `Bearer <KAI_API_TOKEN>`
+- Enable the server and refresh its tool list.
+
+Kai should discover: `get_account_status`, `get_risk_status`, `get_open_positions`, `get_recent_trades`, `submit_paper_order`, and `close_paper_position`.
+
+The restricted REST endpoints remain available for diagnostics:
 - Status: `GET /api/kai/status`
 - Submit simulated order: `POST /api/kai/orders`
 
@@ -24,6 +31,6 @@ Example:
 Allowed symbols: BTCUSDT, ETHUSDT, SOLUSDT, XAUUSD. Allowed sides: LONG, SHORT. A fresh quote, valid stop, size, leverage, aggregate risk and fresh Gemini review are mandatory.
 
 ## Important integration boundary
-The current application exposes a restricted authenticated HTTP gateway, not a complete MCP Streamable HTTP server. If Kai9000 only accepts MCP, implement a small MCP adapter that exposes the two Kai endpoints and forwards the Kai bearer token. Do not expose admin endpoints or provider secrets to Kai.
+The application now exposes an authenticated MCP Streamable HTTP endpoint at `/mcp`. Kai's MCP client sends initialize, notifications/initialized, tools/list and tools/call. Only the six whitelisted tools are exposed. Do not give Kai the admin token, market-data token, Gemini key or Cloudflare token.
 
 Kai cannot publish prices. A separate trusted market-data adapter uses `POST /api/market/quotes` with `MARKET_DATA_TOKEN`; never give this token to Kai.
