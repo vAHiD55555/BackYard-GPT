@@ -47,6 +47,14 @@ Kai MCP: `POST /mcp` (seven restricted tools); REST fallback: `GET /api/kai/stat
 
 `/healthz` is public. All other API routes require Bearer auth.
 
+## Daily reports and model training
+
+- Authenticated `GET /api/reports/daily` generates and archives a Markdown report under `BACKYARD_DATA_DIR/reports/` (UTC date; optional `?date=YYYY-MM-DD`).
+- `GET /api/reports/daily/export?date=YYYY-MM-DD` downloads the Markdown report.
+- `GET /api/training/dataset` and `/api/training/dataset/export` expose closed paper outcomes as candidate examples marked `needs_review`.
+- Rotating agents must read `MODEL_WELCOME.md`; the evidence-first evaluation/training protocol is in `REPORTING_AND_TRAINING.md`.
+- Market quote ticks and periodic equity marks are recorded for daily movement summaries. Reports are also archived automatically at UTC day rollover while the process remains running.
+
 ## Current limitations
 
 Market data is not automatically fetched. An independently trusted market adapter must publish bid/ask quotes; orders without fresh quotes are rejected. The current simulator does not yet model funding, partial fills, realistic slippage, liquidation, or venue-specific XAUUSD sessions. This is an early paper-trading prototype, not a production-certified system; validate it before unattended tests. No live trading.
