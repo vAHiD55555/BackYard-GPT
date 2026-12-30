@@ -26,4 +26,4 @@ Allowed symbols: BTCUSDT, ETHUSDT, SOLUSDT, XAUUSD. Allowed sides: LONG, SHORT. 
 ## Important integration boundary
 The current application exposes a restricted authenticated HTTP gateway, not a complete MCP Streamable HTTP server. If Kai9000 only accepts MCP, implement a small MCP adapter that exposes the two Kai endpoints and forwards the Kai bearer token. Do not expose admin endpoints or provider secrets to Kai.
 
-The quote endpoint must be reserved for a trusted market-data adapter, not for Kai's own price assertions.
+Kai cannot publish prices. A separate trusted market-data adapter uses `POST /api/market/quotes` with `MARKET_DATA_TOKEN`; never give this token to Kai.
