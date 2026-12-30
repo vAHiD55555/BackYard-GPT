@@ -4,6 +4,7 @@
 |---|---|---|
 | `BACKYARD_ADMIN_TOKEN` | Yes | none |
 | `KAI_API_TOKEN` | Yes | none |
+| `MARKET_DATA_TOKEN` | Yes for quotes | none |
 | `GEMINI_API_KEY` | Required for entries | disabled |
 | `GEMINI_MODEL` | No | `gemini-2.5-flash` |
 | `CLOUDFLARE_ACCOUNT_ID` | Optional | disabled |
