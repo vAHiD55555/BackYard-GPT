@@ -294,7 +294,9 @@ def daily_report(day=None):
   mine=[e for e in events if e["actor"]==name or (name=="kai9000" and e["kind"].startswith("MCP_TOOL_")) or (name=="cloudflare" and e["kind"].startswith("CF_ADVISOR_")) or (name=="gemini" and e["kind"].startswith("GEMINI_"))]
   good=sum(e["kind"] in {"MCP_TOOL_SUCCESS","GEMINI_REVIEW","CF_ADVISOR_SUCCESS"} for e in mine)
   bad=sum(e["level"] in {"ERROR","CRITICAL"} or e["kind"] in {"MCP_TOOL_ERROR","GEMINI_ERROR"} for e in mine)
-  models[name]={"events":len(mine),"success":good,"errors":bad,"presence":round(100*good/len(mine),1) if mine else None}
+  outcomes=[x for x in closed if x.get("source")==name]
+  wins=sum(D(x["pnl"] or "0")>0 for x in outcomes)
+  models[name]={"events":len(mine),"success":good,"errors":bad,"presence":round(100*good/len(mine),1) if mine else None,"trade_samples":len(outcomes),"quality":round(100*wins/len(outcomes),1) if len(outcomes)>=10 else None}
  market={}
  for symbol in sorted({x["symbol"] for x in ticks}):
   group=[x for x in ticks if x["symbol"]==symbol]
@@ -306,8 +308,8 @@ def daily_report(day=None):
   for sym,v in market.items(): lines.append(f"- **{sym}**: {v['n']} به‌روزرسانی؛ تغییر اول تا آخر {v['change']:+.3f}%؛ دامنه مشاهده‌شده {v['range']:.3f}%.")
  else: lines.append("- داده تاریخی قیمت امروز ثبت نشده؛ نوسان بازار قابل محاسبه نیست.")
  lines += ["","## ۳. حضور و عملکرد مدل‌ها","","| مدل | رویداد | موفق | خطا | امتیاز حضور/سلامت | کیفیت تصمیم |","|---|---:|---:|---:|---:|---:|"]
- for name,v in models.items(): lines.append(f"| {name} | {v['events']} | {v['success']} | {v['errors']} | {str(v['presence'])+'%' if v['presence'] is not None else 'N/A'} | N/A |")
- lines += ["","امتیاز حضور/سلامت نسبت رویدادهای موفق قابل‌شناسایی به کل رویدادهاست؛ معیار کیفیت تصمیم نیست. کیفیت تا نمونه‌های کافی و قابل انتساب، N/A می‌ماند.","","## ۴. خطاها و هشدارها"]
+ for name,v in models.items(): lines.append(f"| {name} | {v['events']} | {v['success']} | {v['errors']} | {str(v['presence'])+'%' if v['presence'] is not None else 'N/A'} | {str(v['quality'])+'%' if v['quality'] is not None else 'N/A ('+str(v['trade_samples'])+' نمونه)'} |")
+ lines += ["","امتیاز حضور/سلامت نسبت رویدادهای موفق قابل‌شناسایی به کل رویدادهاست؛ معیار کیفیت تصمیم نیست. کیفیت به‌صورت نرخ برد خام فقط پس از حداقل ۱۰ معامله بسته و منتسب به همان مدل نمایش داده می‌شود؛ پیش از آن N/A است و به‌تنهایی معیار نهایی کیفیت نیست.","","## ۴. خطاها و هشدارها"]
  if errors:
   for e in errors[:40]: lines.append(f"- {e['ts']} **{e['kind']}** ({e['actor']}): {e['payload'][:300]}")
  else: lines.append("- خطای ERROR/CRITICAL ثبت‌شده‌ای در بازه پیدا نشد.")
