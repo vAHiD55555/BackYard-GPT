@@ -209,7 +209,10 @@ def supervisor():
  while True:
   review_gemini(); time.sleep(60)
 def consult_cf(question):
- if not CF_ACCOUNT or not CF_TOKEN: raise ValueError("cloudflare_advisor_not_configured")
+ if not CF_ACCOUNT or not CF_TOKEN:
+  put("advisor_status","not_configured")
+  log("CF_ADVISOR_SKIPPED","system",{"reason":"optional_credentials_missing"},"WARNING")
+  return {"skipped":True,"reason":"cloudflare_not_configured"}
  url=f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/run/{CF_MODEL}"
  return request(url,{"messages":[{"role":"user","content":"You are an on-demand third opinion. Do not execute trades or override local risk rules. Question: "+question[:1200]+" Snapshot: "+json.dumps(snapshot())}]},{"Authorization":"Bearer "+CF_TOKEN})
 def snapshot():
@@ -220,7 +223,7 @@ def snapshot():
   ev=[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 60")]
   votes=[dict(x) for x in c.execute("SELECT * FROM votes ORDER BY id DESC LIMIT 10")]
   trust=[dict(x) for x in c.execute("SELECT * FROM trust ORDER BY submitted DESC LIMIT 50")]
- return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"last_check":get("gemini_last")},"advisor_status":get("advisor_status")}
+ return {"mode":"PAPER_ONLY","starting_balance":"100.00",**s,"positions":ps,"trades":ts,"events":ev,"votes":votes,"signal_trust":trust,"gemini":{"status":get("gemini_status"),"configured":bool(GEMINI),"required_for_orders":True,"last_check":get("gemini_last")},"optional_services":{"cloudflare_advisor":"configured" if CF_ACCOUNT and CF_TOKEN else "not_configured","market_data_adapter":"configured" if MARKET else "not_configured"},"auth_config":{"admin_token":"configured" if ADMIN else "missing","kai_token":"configured" if KAI else "missing"},"advisor_status":get("advisor_status")}
 def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
@@ -304,7 +307,7 @@ class H(BaseHTTPRequestHandler):
    if path=="/api/positions/close": return self.send(200,close_position(str(d.get("position_id",""))))
    if path=="/api/supervisor/check": review_gemini(); return self.send(200,{"status":get("gemini_status"),"last_check":get("gemini_last")})
    if path=="/api/advisor/consult":
-    put("advisor_status","working"); result=consult_cf(str(d.get("question",""))); put("advisor_status","completed"); log("CF_ADVISOR","cloudflare",{"question":str(d.get("question",""))[:300]}); return self.send(200,{"result":result})
+    put("advisor_status","working"); result=consult_cf(str(d.get("question",""))); put("advisor_status","skipped" if result.get("skipped") else "completed"); log("CF_ADVISOR","cloudflare",{"question":str(d.get("question",""))[:300]}); return self.send(200,{"result":result})
    if path=="/api/system/unlock":
     if d.get("confirm")!="I_ACCEPT_PAPER_RISK": return self.send(400,{"error":"explicit_confirmation_required"})
     put("locked","0"); put("lock_reason",""); log("MANUAL_UNLOCK","admin",{},"WARNING"); return self.send(200,{"ok":True})
@@ -319,7 +322,11 @@ def main():
  init()
  if not reconcile(): lock("startup_ledger_reconciliation_failed")
  threading.Thread(target=supervisor,daemon=True,name="gemini-supervisor").start()
- if not ADMIN or not KAI: print("WARNING: admin and Kai bearer tokens must be configured")
+ missing=[name for name,value in (("BACKYARD_ADMIN_TOKEN",ADMIN),("KAI_API_TOKEN",KAI),("GEMINI_API_KEY",GEMINI),("MARKET_DATA_TOKEN",MARKET)) if not value]
+ optional_missing=[name for name,value in (("CLOUDFLARE_ACCOUNT_ID",CF_ACCOUNT),("CLOUDFLARE_API_TOKEN",CF_TOKEN)) if not value]
+ if missing: print("WARNING: missing settings (server will still start): "+", ".join(missing))
+ if optional_missing: print("INFO: optional Cloudflare advisor disabled; missing: "+", ".join(optional_missing))
+ if not GEMINI: print("WARNING: Gemini is required for new paper orders; order submission will remain fail-closed")
  print(f"BackYard-GPT PAPER_ONLY on 0.0.0.0:{PORT}")
  ThreadingHTTPServer(("0.0.0.0",PORT),H).serve_forever()
 if __name__=="__main__": main()
