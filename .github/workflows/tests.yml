@@ -1,4 +1,4 @@
-name: BackYard checks # lightweight CI for paper harness; syntax and unit tests
+name: BackYard checks # lightweight CI for paper harness; syntax and unit tests, triggered by source updates
 on:
   push:
     branches: [master]
