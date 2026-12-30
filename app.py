@@ -301,6 +301,8 @@ class H(BaseHTTPRequestHandler):
   kai=path.startswith("/api/kai/")
   if not authorized(self.headers,KAI if kai else ADMIN): return self.send(401,{"error":"unauthorized"})
   if path in {"/api/status","/api/kai/status"}: return self.send(200,snapshot())
+  if path=="/api/logs/export":
+   return self.send(200,EVENT_LOG.read_text(encoding="utf-8") if EVENT_LOG.exists() else "","text/plain")
   if path=="/api/logs":
    with db() as c: return self.send(200,{"events":[dict(x) for x in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100")]})
   if path=="/api/ledger":
