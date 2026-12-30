@@ -1,0 +1,29 @@
+import os,sys,tempfile,unittest
+from pathlib import Path
+os.environ["BACKYARD_DATA_DIR"]=tempfile.mkdtemp()
+os.environ["BACKYARD_ADMIN_TOKEN"]="admin-test"
+os.environ["KAI_API_TOKEN"]="kai-test"
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import app
+
+class HarnessTests(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls): app.init()
+ def test_dual_ledgers_reconcile(self): self.assertTrue(app.reconcile())
+ def test_bad_symbol_rejected(self):
+  with self.assertRaises(ValueError): app.put_quote({"symbol":"UNKNOWN","bid":"10","ask":"11"})
+ def test_missing_quote_rejected(self):
+  with self.assertRaises(ValueError): app.submit({"symbol":"XAUUSD","side":"LONG","qty":"0.001","stop_loss":"1"})
+ def test_stop_direction_rejected(self):
+  app.put_quote({"symbol":"BTCUSDT","bid":"69000","ask":"69010"})
+  with self.assertRaisesRegex(ValueError,"invalid_stop_loss"):
+   app.submit({"symbol":"BTCUSDT","side":"LONG","qty":"0.000001","stop_loss":"70000"})
+ def test_supervisor_fail_closed(self):
+  app.put("gemini_status","not_configured"); app.put("gemini_last","")
+  with self.assertRaisesRegex(ValueError,"gemini_supervision_missing_or_stale"):
+   app.submit({"symbol":"BTCUSDT","side":"LONG","qty":"0.000001","stop_loss":"68000"})
+ def test_extra_field_rejected(self):
+  with self.assertRaisesRegex(ValueError,"invalid_order_schema"):
+   app.submit({"symbol":"BTCUSDT","side":"LONG","qty":"0.001","stop_loss":"65000","admin":True})
+
+if __name__=="__main__": unittest.main()
