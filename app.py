@@ -56,14 +56,14 @@ def init():
   CREATE TABLE IF NOT EXISTS equity_marks(id INTEGER PRIMARY KEY,ts REAL,balance TEXT,equity TEXT,unrealized TEXT);
   CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,ts TEXT,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,status TEXT);
   CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY,symbol TEXT,side TEXT,qty TEXT,entry TEXT,stop TEXT,opened TEXT,status TEXT,exit TEXT,pnl TEXT);
-  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}: c.execute("ALTER TABLE positions ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
-  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(orders)")}: c.execute("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
   CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,ts TEXT,level TEXT,kind TEXT,actor TEXT,payload TEXT);
   CREATE TABLE IF NOT EXISTS trader_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS system_ledger(id INTEGER PRIMARY KEY,ts TEXT,event TEXT,amount TEXT,balance TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS votes(id INTEGER PRIMARY KEY,ts TEXT,agent TEXT,verdict TEXT,rationale TEXT);
   CREATE TABLE IF NOT EXISTS trust(source TEXT PRIMARY KEY,submitted INTEGER DEFAULT 0,accepted INTEGER DEFAULT 0,rejected INTEGER DEFAULT 0,wins INTEGER DEFAULT 0,losses INTEGER DEFAULT 0);
   """)
+  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}: c.execute("ALTER TABLE positions ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
+  if "source" not in {r["name"] for r in c.execute("PRAGMA table_info(orders)")}: c.execute("ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown'")
   defaults={"balance":"100.00","system_balance":"100.00","initial":"100.00","day_start":"100.00","day_key":datetime.now(timezone.utc).date().isoformat(),"locked":"0","lock_reason":"","gemini_status":"not_configured","gemini_last":"","advisor_status":"idle"}
   for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO meta VALUES(?,?)",(k,v))
 def get(k,default=""):
