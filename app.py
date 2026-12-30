@@ -281,7 +281,7 @@ def daily_report(day=None):
  with db() as c:
   events=[dict(x) for x in c.execute("SELECT ts,level,kind,actor,payload FROM events WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
   ticks=[dict(x) for x in c.execute("SELECT ts,symbol,bid,ask,source FROM quote_ticks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
-  closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened FROM positions WHERE status='CLOSED' AND opened>=? AND opened<?",(lo,hi))]
+  closed=[dict(x) for x in c.execute("SELECT symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' AND opened>=? AND opened<?",(lo,hi))]
   marks=[dict(x) for x in c.execute("SELECT ts,balance,equity,unrealized FROM equity_marks WHERE ts>=? AND ts<? ORDER BY ts",(start,end))]
   ledger=[dict(x) for x in c.execute("SELECT ts,event,amount,balance FROM trader_ledger WHERE ts>=? AND ts<? ORDER BY id",(lo,hi))]
   opened=c.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]
@@ -318,7 +318,7 @@ def daily_report(day=None):
 def training_dataset():
  with db() as c: rows=[dict(x) for x in c.execute("SELECT id,symbol,side,qty,entry,exit,pnl,opened,source FROM positions WHERE status='CLOSED' ORDER BY opened")]
  for row in rows:
-  row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["source"]="paper_trade_outcome"
+  row["label"]="profitable" if D(row["pnl"] or "0")>0 else "loss_or_flat"; row["review_status"]="needs_review"; row["training_source"]="paper_trade_outcome"
  return rows
 def daily_archive_loop():
  last=""
