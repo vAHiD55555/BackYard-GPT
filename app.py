@@ -12,6 +12,7 @@ DATA=Path(os.getenv("BACKYARD_DATA_DIR",str(ROOT/"data")))
 DB=DATA/"backyard.sqlite3"
 ADMIN=os.getenv("BACKYARD_ADMIN_TOKEN","")
 KAI=os.getenv("KAI_API_TOKEN","")
+MARKET=os.getenv("MARKET_DATA_TOKEN","")
 GEMINI=os.getenv("GEMINI_API_KEY","")
 GEMINI_MODEL=os.getenv("GEMINI_MODEL","gemini-2.5-flash")
 CF_ACCOUNT=os.getenv("CLOUDFLARE_ACCOUNT_ID","")
@@ -100,6 +101,9 @@ def unrealized():
  return total
 def state():
  bal=D(get("balance")); eq=bal+unrealized(); initial=D(get("initial")); day=D(get("day_start"))
+ today=datetime.now(timezone.utc).date().isoformat()
+ if get("day_key")!=today:
+  put("day_key",today); put("day_start",money(eq)); day=eq
  dd=max(D("0"),(day-eq)/day) if day else D("0")
  od=max(D("0"),(initial-eq)/initial)
  if dd>=DAILY: lock("daily_drawdown_limit")
@@ -125,6 +129,7 @@ def submit(d):
  entry=D(q["ask"] if side=="LONG" else q["bid"])
  if (side=="LONG" and stop>=entry) or (side=="SHORT" and stop<=entry): raise ValueError("invalid_stop_loss")
  fee=entry*qty*D("0.0006"); risk=abs(entry-stop)*qty+fee; eq=D(state()["equity"])
+ if get("locked")=="1": raise ValueError("system_locked")
  if risk>eq*TRADE_RISK: raise ValueError("per_trade_risk_limit")
  if entry*qty>eq*MAX_LEV: raise ValueError("leverage_limit")
  with db() as c:
@@ -217,7 +222,7 @@ class H(BaseHTTPRequestHandler):
   try:
    d=self.body()
    if path=="/api/kai/orders": return self.send(201,submit(d))
-   if path in {"/api/kai/quotes","/api/quotes"}: put_quote(d); return self.send(200,{"ok":True})
+   if path=="/api/quotes": put_quote(d); return self.send(200,{"ok":True})
    if path=="/api/positions/close": return self.send(200,close_position(str(d.get("position_id",""))))
    if path=="/api/supervisor/check": review_gemini(); return self.send(200,{"status":get("gemini_status"),"last_check":get("gemini_last")})
    if path=="/api/advisor/consult":
