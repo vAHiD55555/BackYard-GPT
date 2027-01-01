@@ -6,7 +6,7 @@ Kai9000 is the primary paper trader. It proposes and manages simulated positions
 ## Connection
 In Kai Android/Web app, open **Settings → Tools → MCP Servers → Add MCP Server**:
 - Name: `BackYard-GPT`
-- URL: `https://YOUR-KATABUMP-DOMAIN/mcp`
+- URL: `https://backyard2535.fadehost.app/mcp`
 - Custom header: `Authorization` = `Bearer <KAI_API_TOKEN>`
 - Enable the server and refresh its tool list.
 

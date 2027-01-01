@@ -342,7 +342,12 @@ def daily_archive_loop():
    except Exception as e: log("DAILY_REPORT_ERROR","reporting",{"error":str(e)[:300]},"ERROR")
    last=today
   time.sleep(30)
-def authorized(h,token): return bool(token) and hmac.compare_digest(h.headers.get("Authorization",""),"Bearer "+token)
+def authorized(h,token):
+ try:
+  v=h.get("Authorization","")
+ except AttributeError:
+  v=getattr(getattr(h,"headers",None),"get",lambda *_:"" )("Authorization","")
+ return bool(token) and hmac.compare_digest(v,"Bearer "+token)
 MCP_TOOLS=[
  {"name":"get_account_status","description":"Read the USD 100 paper account balance, equity and overall system state. Read-only.","inputSchema":{"type":"object","properties":{} }},
  {"name":"get_risk_status","description":"Read drawdown limits, lock status, and Gemini supervisor freshness. Read-only.","inputSchema":{"type":"object","properties":{} }},

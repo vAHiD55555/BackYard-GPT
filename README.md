@@ -37,7 +37,7 @@ A separate trusted market-data adapter publishes quotes to `POST /api/market/quo
 
 Order JSON: `symbol`, `side` (`LONG`/`SHORT`), `qty`, `stop_loss`, optional `source`, optional `client_order_id`.
 
-Kai connects directly through the Streamable HTTP MCP endpoint at `https://YOUR-KATABUMP-DOMAIN/mcp` with `Authorization: Bearer <KAI_API_TOKEN>`. In Kai, open Settings → Tools → MCP Servers → Add MCP Server, add that URL and header, enable it, then refresh tools.
+Kai connects directly through the Streamable HTTP MCP endpoint at `https://backyard2535.fadehost.app/mcp` with `Authorization: Bearer <KAI_API_TOKEN>`. In Kai, open Settings → Tools → MCP Servers → Add MCP Server, add that URL and header, enable it, then refresh tools.
 
 ## API
 
